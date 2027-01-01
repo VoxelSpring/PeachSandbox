@@ -1,12 +1,13 @@
 #![forbid(unsafe_code)]
 
+pub mod block;
 pub mod game;
 pub mod inventory;
 pub mod save;
 pub mod validation;
 pub mod world;
 
-pub const ENGINE_REVISION: &str = "ba7f8f2bf0009785232f2aa8da262b93865ac89b";
+pub const ENGINE_REVISION: &str = "030761f82c900ff91103841d35967d807ba895a9";
 pub const SOURCE: &str = "https://github.com/VoxelSpring/PeachSandbox";
 
 pub fn revision() -> &'static str {

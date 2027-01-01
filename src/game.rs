@@ -1,16 +1,17 @@
 use crate::{
+    block::{self, PlacementMode},
     inventory::{Inventory, KINDS, NAMES},
     save::{self, Snapshot},
     world,
 };
 use glam::{IVec3, Vec3};
 use peach_client::{
-    Cuboid, Game, MaterialPack, MeshPart, Overlay, Result,
+    Cuboid, DynamicObject, Game, Material, MaterialPack, MeshPart, Overlay, Result,
     ui::{UiEvent, Widget},
 };
 use peach_core::{Button, Camera, Ray, Tick, character::Character};
 use peach_save::SaveStore;
-use peach_voxel::VoxelWorld;
+use peach_voxel::{VoxelHit, VoxelWorld};
 use std::{collections::BTreeMap, path::PathBuf};
 
 const SLOT_IDS: [&str; KINDS] = ["stone", "soil", "grass", "wood", "leaves"];
@@ -26,7 +27,9 @@ pub struct Sandbox {
     pub ticks: u64,
     pub bag_open: bool,
     pub message: String,
-    chunks: BTreeMap<[i32; 3], MeshPart>,
+    pub placement_mode: PlacementMode,
+    pub quarter_turns: u8,
+    chunks: BTreeMap<[i32; 3], Vec<MeshPart>>,
     parts: Vec<MeshPart>,
     widgets: Vec<Widget>,
     pack: MaterialPack,
@@ -34,11 +37,30 @@ pub struct Sandbox {
     dirty: bool,
     pending: Vec<&'static str>,
     last_save: u64,
+    repeat: u8,
+    release_required: bool,
+    outline: Vec<DynamicObject>,
+    outlined: Option<IVec3>,
+    ui_state: Option<UiState>,
+}
+
+#[derive(PartialEq)]
+struct UiState {
+    message: String,
+    inventory: Inventory,
+    bag: bool,
+    dirty: bool,
+    mode: PlacementMode,
+    turns: u8,
+    target: Option<(IVec3, u16, IVec3)>,
 }
 
 impl Sandbox {
     pub fn new(seed: u32) -> Result<Self> {
-        let world = world::generate(seed);
+        Self::with_world(world::generate(seed), seed)
+    }
+
+    fn with_world(world: VoxelWorld, seed: u32) -> Result<Self> {
         let player = Character::new(world::spawn(&world));
         let camera = Camera {
             eye: player.eye(),
@@ -65,6 +87,13 @@ impl Sandbox {
             dirty: true,
             pending: Vec::new(),
             last_save: 0,
+            placement_mode: PlacementMode::Auto,
+            quarter_turns: 0,
+            repeat: 0,
+            release_required: false,
+            outline: Vec::new(),
+            outlined: None,
+            ui_state: None,
         };
         game.rebuild_all()?;
         game.refresh_ui();
@@ -94,8 +123,7 @@ impl Sandbox {
     }
 
     pub fn from_snapshot(snapshot: Snapshot, world: VoxelWorld) -> Result<Self> {
-        let mut game = Self::new(snapshot.seed)?;
-        game.world = world;
+        let mut game = Self::with_world(world, snapshot.seed)?;
         game.player = Character::new(Vec3::from_array(snapshot.feet));
         game.camera = Camera {
             eye: game.player.eye(),
@@ -107,6 +135,8 @@ impl Sandbox {
         game.mined = snapshot.mined;
         game.placed = snapshot.placed;
         game.ticks = snapshot.ticks;
+        game.placement_mode = snapshot.placement_mode;
+        game.quarter_turns = snapshot.quarter_turns;
         game.last_save = game.ticks;
         game.dirty = false;
         if world::colliders(&game.world, game.player.feet)
@@ -115,14 +145,13 @@ impl Sandbox {
         {
             game.reset_view();
         }
-        game.rebuild_all()?;
         game.refresh_ui();
         Ok(game)
     }
 
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
-            schema: "peach.sandbox/1".into(),
+            schema: "peach.sandbox/3".into(),
             seed: self.seed,
             feet: self.player.feet.to_array(),
             yaw: self.camera.yaw,
@@ -131,6 +160,8 @@ impl Sandbox {
             mined: self.mined,
             placed: self.placed,
             ticks: self.ticks,
+            placement_mode: self.placement_mode,
+            quarter_turns: self.quarter_turns,
         }
     }
 
@@ -163,25 +194,22 @@ impl Sandbox {
         for key in keys {
             self.rebuild(key)?;
         }
-        self.parts = self.chunks.values().cloned().collect();
+        self.parts = self.chunks.values().flatten().cloned().collect();
         Ok(())
     }
 
     fn rebuild(&mut self, key: IVec3) -> Result<()> {
-        match world::mesh_part(&self.world, key)? {
-            Some(part) => {
-                self.chunks.insert(key.to_array(), part);
-            }
-            None => {
-                self.chunks.remove(&key.to_array());
-            }
+        let parts = world::mesh_parts(&self.world, key)?;
+        if parts.is_empty() {
+            self.chunks.remove(&key.to_array());
+        } else {
+            self.chunks.insert(key.to_array(), parts);
         }
         Ok(())
     }
 
     pub fn target(&self, place: bool) -> Option<IVec3> {
-        let ray = Ray::new(self.camera.eye, self.camera.direction(), 6.)?;
-        let hit = self.world.raycast(&ray)?;
+        let hit = self.aimed()?;
         if place && hit.hit.normal == Vec3::ZERO {
             return None;
         }
@@ -192,26 +220,43 @@ impl Sandbox {
         })
     }
 
+    fn aimed(&self) -> Option<VoxelHit> {
+        let ray = Ray::new(self.camera.eye, self.camera.direction(), 6.)?;
+        self.world.raycast(&ray)
+    }
+
+    fn reject(&mut self, reason: &str) -> bool {
+        self.message = reason.into();
+        self.refresh_ui();
+        false
+    }
+
     pub fn edit(&mut self, cell: IVec3, place: bool) -> bool {
-        if !world::in_bounds(cell) || cell.y == 0 || self.bag_open {
-            return false;
+        let normal = self.aimed().map_or(IVec3::Y, |hit| hit.hit.normal.as_ivec3());
+        self.edit_on_face(cell, place, normal)
+    }
+
+    pub fn edit_on_face(&mut self, cell: IVec3, place: bool, normal: IVec3) -> bool {
+        if self.bag_open { return self.reject("请先关闭背包再操作"); }
+        if !world::in_bounds(cell) { return self.reject("已到达世界的建造边界"); }
+        if cell.y == 0 { return self.reject("基岩不能采集或替换"); }
+        if place && ![IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z].contains(&normal) {
+            return self.reject("请对准方块表面放置");
         }
         let old = self.world.get(cell);
         let block;
         if place {
-            if old != 0 || world::solid(cell).overlaps(self.player.feet) {
-                return false;
-            }
-            block = self.inventory.block();
+            if old != 0 { return self.reject("这里已有方块"); }
+            if world::solid(cell).overlaps(self.player.feet) { return self.reject("不能在角色身体内放置"); }
+            block = self.placement_mode.place(self.inventory.block(), self.quarter_turns, normal);
             if !self.inventory.consume() {
-                self.message = "当前材料不足 · 先采集一些".into();
-                return false;
+                return self.reject("当前材料不足 · 先采集一些");
             }
             self.placed = self.placed.saturating_add(1);
         } else {
-            if old == 0 || !self.inventory.add(old) {
-                self.message = "该材料已满或没有可采集方块".into();
-                return false;
+            if old == 0 { return self.reject("这里没有可采集的方块"); }
+            if !self.inventory.add(block::item(old)) {
+                return self.reject("该材料已满 · 请先使用一些");
             }
             block = 0;
             self.mined = self.mined.saturating_add(1);
@@ -221,7 +266,7 @@ impl Sandbox {
             self.rebuild(IVec3::from_array(key))
                 .expect("validated terrain produces valid meshes");
         }
-        self.parts = self.chunks.values().cloned().collect();
+        self.parts = self.chunks.values().flatten().cloned().collect();
         self.dirty = true;
         self.message = if place {
             "已放置 · 继续搭建你的营地"
@@ -234,6 +279,12 @@ impl Sandbox {
     }
 
     pub fn refresh_ui(&mut self) {
+        let target = self.aimed().map(|hit| (hit.cell, hit.block, hit.hit.normal.as_ivec3()));
+        self.update_outline(if self.bag_open { None } else { target.map(|hit| hit.0) });
+        if self.ui_state.as_ref().is_some_and(|state| state.message == self.message
+            && state.inventory == self.inventory && state.bag == self.bag_open && state.dirty == self.dirty
+            && state.mode == self.placement_mode && state.turns == self.quarter_turns && state.target == target) { return; }
+        self.ui_state = Some(UiState { message: self.message.clone(), inventory: self.inventory.clone(), bag: self.bag_open, dirty: self.dirty, mode: self.placement_mode, turns: self.quarter_turns, target });
         self.widgets = vec![
             Widget::label("status", self.message.clone()).place([0., 0.], [16., 68.], [300., 48.]),
             Widget::button(
@@ -250,6 +301,18 @@ impl Sandbox {
                 .shortcut("F")
                 .place([1., 0.], [-16., 68.], [80., 48.]),
         ];
+        if !self.bag_open {
+            let hint = target.map_or_else(|| "对准 6 米内的方块进行拆建".to_owned(), |(_, id, normal)| {
+                let name = NAMES[block::item(id) as usize - 1];
+                if self.inventory.block() == 4 { format!("选中：{name}\n木材将{}", block::axis_label(self.placement_mode.axis(normal))) }
+                else { format!("选中：{name}\n放置：{} · 旋转 {}°", self.placement_mode.label(), self.quarter_turns as u16 * 90) }
+            });
+            self.widgets.push(Widget::label("target", hint).place([0., 0.], [16., 124.], [280., 48.]));
+            self.widgets.push(Widget::button("axis", self.placement_mode.label()).shortcut("F1").place([1., 0.], [-16., 124.], [168., 48.]));
+            if self.inventory.block() != 4 {
+                self.widgets.push(Widget::button("rotate", format!("旋转 {}°", self.quarter_turns as u16 * 90)).shortcut("F2").place([1., 0.], [-16., 180.], [168., 48.]));
+            }
+        }
         for (i, id) in SLOT_IDS.iter().enumerate() {
             let text = format!(
                 "{}{}\n{}",
@@ -271,6 +334,25 @@ impl Sandbox {
             self.widgets.push(Widget::label("inventory", format!("背包 · 每种材料最多 999\n青石 {}   泥土 {}   草块 {}\n木材 {}   树叶 {}\n采集 {} 次 · 建造 {} 次 · R 返回", self.inventory.counts[0], self.inventory.counts[1], self.inventory.counts[2], self.inventory.counts[3], self.inventory.counts[4], self.mined, self.placed)).place([0.5, 0.5], [0., 0.], [392., 112.]));
         }
     }
+
+    fn update_outline(&mut self, cell: Option<IVec3>) {
+        if self.outlined == cell { return; }
+        self.outlined = cell;
+        self.outline.clear();
+        let Some(cell) = cell else { return; };
+        let keys = ["edge0", "edge1", "edge2", "edge3", "edge4", "edge5", "edge6", "edge7", "edge8", "edge9", "edge10", "edge11"];
+        for axis in 0..3 {
+            for a in [-0.503, 0.503] { for b in [-0.503, 0.503] {
+                let mut offset = Vec3::ZERO;
+                offset[(axis + 1) % 3] = a;
+                offset[(axis + 2) % 3] = b;
+                let mut size = Vec3::splat(0.008);
+                size[axis] = 1.014;
+                self.outline.push(DynamicObject { key: keys[self.outline.len()], revision: 0,
+                    body: Cuboid { center: cell.as_vec3() + Vec3::splat(0.5) + offset, size, color: [255, 236, 183], material: Material::Unlit } });
+            } }
+        }
+    }
 }
 
 impl Drop for Sandbox {
@@ -289,6 +371,12 @@ impl Game for Sandbox {
     }
     fn mesh_parts(&self) -> &[MeshPart] {
         &self.parts
+    }
+    fn dynamic(&self) -> &[DynamicObject] { &self.outline }
+    fn select_view(&mut self, index: u8) -> bool {
+        if ![1, 2].contains(&index) { return false; }
+        self.pending.push(if index == 1 { "axis" } else { "rotate" });
+        true
     }
     fn widgets(&self) -> &[Widget] {
         &self.widgets
@@ -314,6 +402,8 @@ impl Game for Sandbox {
         self.camera.yaw = 0.;
         self.camera.pitch = -0.35;
         self.dirty = true;
+        self.release_required = true;
+        self.refresh_ui();
     }
     fn overlay(&self) -> Overlay {
         Overlay {
@@ -340,12 +430,16 @@ impl Game for Sandbox {
         let mut save = input.pressed(Button::Interact);
         if input.pressed(Button::Reload) || pending.contains(&"bag") {
             self.bag_open = !self.bag_open;
+            self.repeat = 0;
+            self.release_required = true;
         }
         if input.pressed(Button::SwitchWeapon) {
             self.inventory.cycle();
             self.dirty = true;
         }
         for id in pending {
+            if id == "axis" { self.placement_mode = self.placement_mode.next_for(self.inventory.block()); self.dirty = true; }
+            if id == "rotate" && self.inventory.block() != 4 { self.quarter_turns = (self.quarter_turns + 1) % 4; self.dirty = true; }
             if id == "save" {
                 save = true;
             }
@@ -366,11 +460,17 @@ impl Game for Sandbox {
             );
             self.camera.eye = self.player.eye();
             self.dirty |= before != (self.player.feet, self.camera.yaw, self.camera.pitch);
-            let place = input.pressed(Button::Secondary);
-            if (place || input.pressed(Button::Primary))
-                && let Some(cell) = self.target(place)
-            {
-                self.edit(cell, place);
+            let held = input.held(Button::Primary) || input.held(Button::Secondary);
+            if !held { self.release_required = false; self.repeat = 0; }
+            self.repeat = self.repeat.saturating_sub(1);
+            let pressed = input.pressed(Button::Primary) || input.pressed(Button::Secondary);
+            if !self.release_required && (pressed || held && self.repeat == 0) {
+                let place = input.pressed(Button::Secondary) || !input.pressed(Button::Primary) && input.held(Button::Secondary);
+                match self.aimed() {
+                    Some(hit) => { self.edit_on_face(if place { hit.cell + hit.hit.normal.as_ivec3() } else { hit.cell }, place, hit.hit.normal.as_ivec3()); }
+                    None => { self.message = "请对准 6 米内的方块".into(); }
+                }
+                self.repeat = if pressed { 18 } else { 8 };
             }
         }
         if save || self.dirty && self.ticks.saturating_sub(self.last_save) >= 1800 {

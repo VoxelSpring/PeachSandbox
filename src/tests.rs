@@ -216,7 +216,7 @@ fn backup_is_used_and_future_or_invalid_payloads_are_rejected() {
     for length in [0, 8, 11, 20, data.len() - 1] {
         assert!(save::decode(&data[..length]).is_err());
     }
-    SaveStore::new(&root).save("world", 2, &data).unwrap();
+    SaveStore::new(&root).save("world", save::VERSION + 1, &data).unwrap();
     assert!(save::read(&root).is_err());
     drop(game);
     std::fs::remove_dir_all(root).unwrap();
@@ -233,4 +233,220 @@ fn snapshots_reject_invalid_cells_and_placement_never_intersects_body() {
     assert_eq!(game.inventory, original);
     game.player.feet = Vec3::new(10.5, 20., 10.5);
     assert!(game.edit(IVec3::new(12, 20, 10), true));
+}
+
+#[test]
+fn wood_uses_all_six_surface_normals_and_mines_to_one_inventory_slot() {
+    use crate::block::{PlacementMode, WOOD_X, WOOD_Y, WOOD_Z};
+    use peach_client::TextureAxis;
+    let mut game = Sandbox::new(42).unwrap();
+    game.inventory.selected = 3;
+    let count = game.inventory.counts[3];
+    for (i, (normal, id)) in [(IVec3::X, WOOD_X), (IVec3::NEG_X, WOOD_X), (IVec3::Y, WOOD_Y),
+        (IVec3::NEG_Y, WOOD_Y), (IVec3::Z, WOOD_Z), (IVec3::NEG_Z, WOOD_Z)].into_iter().enumerate() {
+        let cell = IVec3::new(40 + i as i32 * 2, 20, 40);
+        assert!(game.edit_on_face(cell, true, normal));
+        assert_eq!(game.world.get(cell), id);
+        assert!(game.edit(cell, false));
+    }
+    assert_eq!(game.inventory.counts[3], count);
+    assert_eq!((game.mined, game.placed), (6, 6));
+    for (mode, axis) in [(PlacementMode::Vertical, TextureAxis::Y), (PlacementMode::AlongX, TextureAxis::X), (PlacementMode::AlongZ, TextureAxis::Z)] {
+        game.placement_mode = mode;
+        assert!(game.edit_on_face(IVec3::new(40, 20, 40), true, IVec3::Y));
+        let part = game.mesh_parts().iter().find(|p| p.translation == Vec3::new(32., 16., 32.) && p.texture_axis == axis).unwrap();
+        assert_eq!(part.mesh().bounds(), Some((Vec3::new(8., 4., 8.), Vec3::new(9., 5., 9.))));
+        assert!(game.edit(IVec3::new(40, 20, 40), false));
+    }
+    assert_eq!(game.inventory.counts[3], count);
+    assert!(!game.edit_on_face(IVec3::new(40, 20, 40), true, IVec3::ZERO));
+    assert_eq!(game.inventory.counts[3], count);
+}
+
+#[test]
+fn orientation_survives_save_reload_and_full_inventory_rejects_rotated_wood() {
+    use crate::block::{PlacementMode, WOOD_X, WOOD_Z};
+    let root = root("wood");
+    let mut game = Sandbox::open(root.clone(), 42).unwrap();
+    game.inventory.selected = 3;
+    assert!(game.edit_on_face(IVec3::new(40, 20, 40), true, IVec3::X));
+    assert!(game.edit_on_face(IVec3::new(42, 20, 40), true, IVec3::NEG_Z));
+    game.placement_mode = PlacementMode::AlongZ;
+    game.persist().unwrap();
+    drop(game);
+    let mut game = Sandbox::open(root.clone(), 99).unwrap();
+    assert_eq!(game.world.get(IVec3::new(40, 20, 40)), WOOD_X);
+    assert_eq!(game.world.get(IVec3::new(42, 20, 40)), WOOD_Z);
+    assert_eq!(game.placement_mode, PlacementMode::AlongZ);
+    game.inventory.counts[3] = CAPACITY;
+    assert!(!game.edit(IVec3::new(40, 20, 40), false));
+    assert_eq!(game.world.get(IVec3::new(40, 20, 40)), WOOD_X);
+    drop(game);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn first_version_save_without_orientation_loads_without_world_or_inventory_loss() {
+    use crate::block::PlacementMode;
+    let root = root("legacy");
+    let game = Sandbox::new(42).unwrap();
+    let mut metadata = serde_json::to_value(game.snapshot()).unwrap();
+    metadata["schema"] = "peach.sandbox/1".into();
+    metadata.as_object_mut().unwrap().remove("placement_mode");
+    metadata.as_object_mut().unwrap().remove("quarter_turns");
+    let metadata = serde_json::to_vec(&metadata).unwrap();
+    let mut data = b"PCHSBX01".to_vec();
+    data.extend_from_slice(&(metadata.len() as u32).to_le_bytes());
+    data.extend(metadata);
+    data.extend(game.world.to_bytes());
+    SaveStore::new(&root).save("world", 1, &data).unwrap();
+    let loaded = Sandbox::open(root.clone(), 99).unwrap();
+    assert_eq!(loaded.world.to_bytes(), game.world.to_bytes());
+    assert_eq!(loaded.inventory, game.inventory);
+    assert_eq!(loaded.placement_mode, PlacementMode::Auto);
+    assert_eq!(SaveStore::new(&root).load("world").unwrap().version, 3);
+    assert_eq!(loaded.snapshot().schema, "peach.sandbox/3");
+    drop(loaded);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn hold_repeats_after_delay_and_bag_requires_releasing_the_mouse() {
+    let mut game = Sandbox::new(42).unwrap();
+    game.inventory.selected = 0;
+    for z in 27..=30 { assert!(game.edit_on_face(IVec3::new(32, 7, z), true, IVec3::Y)); }
+    game.camera.pitch = 0.;
+    game.refresh_ui();
+    assert_eq!(game.dynamic().len(), 12);
+    let mut clock = Clock::default();
+    step(&mut game, &mut clock, 0, &[Action::Key(Button::Primary, true)]);
+    assert_eq!(game.mined, 1);
+    for n in 1..18 { step(&mut game, &mut clock, n, &[]); }
+    assert_eq!(game.mined, 1);
+    step(&mut game, &mut clock, 18, &[]);
+    assert_eq!(game.mined, 2);
+    game.ui_event(UiEvent::Click("bag"));
+    step(&mut game, &mut clock, 19, &[]);
+    assert!(game.dynamic().is_empty());
+    game.ui_event(UiEvent::Click("bag"));
+    step(&mut game, &mut clock, 20, &[]);
+    for n in 21..50 { step(&mut game, &mut clock, n, &[]); }
+    assert_eq!(game.mined, 2);
+    step(&mut game, &mut clock, 50, &[Action::Key(Button::Primary, false)]);
+    step(&mut game, &mut clock, 51, &[Action::Key(Button::Primary, true)]);
+    assert_eq!(game.mined, 3);
+    for n in 52..70 { step(&mut game, &mut clock, n, &[]); }
+    assert_eq!(game.mined, 4);
+}
+
+#[test]
+fn direction_shortcut_is_deferred_and_rejected_placement_gives_feedback() {
+    use crate::block::PlacementMode;
+    let mut game = Sandbox::new(42).unwrap();
+    assert!(game.select_view(1));
+    assert_eq!(game.placement_mode, PlacementMode::Auto);
+    let mut clock = Clock::default();
+    step(&mut game, &mut clock, 0, &[]);
+    assert_eq!(game.placement_mode, PlacementMode::Vertical);
+    assert!(!game.edit_on_face(game.player.feet.floor().as_ivec3(), true, IVec3::Y));
+    assert!(game.message.contains("身体"));
+    assert!(!game.edit_on_face(IVec3::new(64, 10, 20), true, IVec3::Y));
+    assert!(game.message.contains("边界"));
+}
+
+#[test]
+fn every_material_orientation_conserves_inventory_and_has_cube_collision() {
+    use crate::block::{self, PlacementMode};
+    use peach_client::{TextureFace, TextureOrientation};
+    let mut game = Sandbox::new(42).unwrap();
+    let cell = IVec3::new(40, 20, 40);
+    let modes = [PlacementMode::Vertical, PlacementMode::Down, PlacementMode::AlongX,
+        PlacementMode::AgainstX, PlacementMode::AlongZ, PlacementMode::AgainstZ];
+    for material in [1, 2, 3, 5] {
+        game.inventory.selected = material as usize - 1;
+        game.inventory.counts[material as usize - 1] = 1;
+        for (face, mode) in modes.into_iter().enumerate() { for turns in 0..4 {
+            game.placement_mode = mode;
+            game.quarter_turns = turns;
+            assert!(game.edit_on_face(cell, true, IVec3::Y));
+            let id = game.world.get(cell);
+            assert!(block::valid(id, 3));
+            assert_eq!(block::item(id), material);
+            let expected = TextureOrientation::from_index(face as u8 * 4 + turns).unwrap();
+            assert_eq!(block::orientation(id).unwrap_or_default(), expected);
+            assert!(world::colliders(&game.world, cell.as_vec3()).iter().any(|c| c.overlaps(cell.as_vec3())));
+            assert!(game.edit(cell, false));
+            assert_eq!(game.inventory.counts[material as usize - 1], 1);
+        } }
+    }
+    // Grass stays upright in auto mode even on the underside of another block.
+    assert_eq!(PlacementMode::Auto.face(3, IVec3::NEG_Y), TextureFace::Up);
+    assert_eq!(PlacementMode::AlongZ.next_for(4), PlacementMode::Auto);
+}
+
+#[test]
+fn generic_orientation_and_rotation_controls_survive_a_checkpoint() {
+    use crate::block::{self, PlacementMode};
+    let root = root("orientation");
+    let mut game = Sandbox::open(root.clone(), 42).unwrap();
+    let mut clock = Clock::default();
+    game.inventory.selected = 2;
+    game.inventory.counts[2] = 2;
+    game.placement_mode = PlacementMode::Down;
+    assert!(game.select_view(2));
+    step(&mut game, &mut clock, 0, &[]);
+    assert_eq!(game.quarter_turns, 1);
+    let cell = IVec3::new(40, 20, 40);
+    assert!(game.edit_on_face(cell, true, IVec3::Y));
+    let id = game.world.get(cell);
+    game.persist().unwrap();
+    drop(game);
+    let mut loaded = Sandbox::open(root.clone(), 99).unwrap();
+    assert_eq!(loaded.world.get(cell), id);
+    assert_eq!(loaded.placement_mode, PlacementMode::Down);
+    assert_eq!(loaded.quarter_turns, 1);
+    let rotation = block::orientation(id).unwrap();
+    let part = loaded.mesh_parts().iter().find(|p| p.texture_orientation == Some(rotation)).unwrap();
+    assert_eq!(part.mesh().bounds(), Some((Vec3::new(8., 4., 8.), Vec3::new(9., 5., 9.))));
+    loaded.inventory.counts[2] = CAPACITY;
+    assert!(!loaded.edit(cell, false));
+    assert_eq!(loaded.world.get(cell), id);
+    drop(loaded);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn version_two_wood_states_migrate_and_invalid_orientation_ids_are_rejected() {
+    use crate::block::{self, PlacementMode, WOOD_X, WOOD_Z};
+    let root = root("version-two");
+    let mut game = Sandbox::new(42).unwrap();
+    let cell = IVec3::new(40, 20, 40);
+    game.world.set(cell, WOOD_X);
+    game.world.set(cell + IVec3::X, WOOD_Z);
+    let mut metadata = serde_json::to_value(game.snapshot()).unwrap();
+    metadata["schema"] = "peach.sandbox/2".into();
+    metadata.as_object_mut().unwrap().remove("placement_mode");
+    metadata.as_object_mut().unwrap().remove("quarter_turns");
+    metadata["wood_mode"] = "along_z".into();
+    let metadata = serde_json::to_vec(&metadata).unwrap();
+    let mut data = b"PCHSBX01".to_vec();
+    data.extend_from_slice(&(metadata.len() as u32).to_le_bytes());
+    data.extend(metadata);
+    data.extend(game.world.to_bytes());
+    SaveStore::new(&root).save("world", 2, &data).unwrap();
+    let loaded = Sandbox::open(root.clone(), 99).unwrap();
+    assert_eq!(loaded.world.to_bytes(), game.world.to_bytes());
+    assert_eq!(loaded.placement_mode, PlacementMode::AlongZ);
+    assert_eq!(loaded.quarter_turns, 0);
+    for id in [8, 15, 16, 19, 24, 136, u16::MAX] {
+        assert!(!block::valid(id, 3), "{id}");
+        let mut bad = game.world.clone();
+        bad.set(cell, id);
+        assert!(save::decode(&save::encode(&game.snapshot(), &bad).unwrap()).is_err());
+    }
+    let mut bad = game.snapshot();
+    bad.quarter_turns = 4;
+    assert!(save::decode(&save::encode(&bad, &game.world).unwrap()).is_err());
+    drop(loaded);
+    std::fs::remove_dir_all(root).unwrap();
 }

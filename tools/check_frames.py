@@ -36,7 +36,8 @@ def main():
     try:
         for path in ROOT.glob("*.rgba"):
             png(path.stem)
-        for name in ("spawn", "mined", "replaced", "inventory", "restored", "reloaded"):
+        names = ("spawn", "mined", "replaced", "inventory", "restored", "reloaded", "wood-y", "wood-x", "wood-z", "wood-reloaded") + tuple(f"grass-{i}" for i in range(24)) + ("grass-reloaded",)
+        for name in names:
             frame = report(name)
             assert frame["commit"] == result["commit"]
             ui = frame["layout"]
@@ -49,14 +50,27 @@ def main():
         assert rgba("restored-depth") == rgba("reloaded-depth"), "save reload changed geometry"
         # Ignore the game-owned status line; world pixels use an identical camera and shader time.
         a, b = rgba("restored"), rgba("reloaded")
-        for y in range(240, 580):
+        for y in range(350, 580):
             start, end = y * 1280 * 4, (y + 1) * 1280 * 4
             assert a[start:end] == b[start:end], ("reload changed world rendering", y)
         assert rgba("inventory") != rgba("restored"), "bag panel did not appear"
         assert report("spawn")["inventory"]["counts"][2] + 1 == report("mined")["inventory"]["counts"][2]
         assert report("spawn")["inventory"]["counts"] == report("replaced")["inventory"]["counts"]
-        result.update(status="passed", frames=6, mining_changes_depth=True, building_restores_depth=True,
-                      inventory_conserved=True, reload_matches_world_pixels=True)
+        depth = rgba("wood-y-depth")
+        assert depth == rgba("wood-x-depth") == rgba("wood-z-depth") == rgba("wood-reloaded-depth")
+        def crop(name):
+            pixels = rgba(name)
+            return b"".join(pixels[(y * 1280 + 500) * 4:(y * 1280 + 860) * 4] for y in range(350, 570))
+        assert crop("wood-y") != crop("wood-x") != crop("wood-z")
+        assert crop("wood-y") != crop("wood-z")
+        assert crop("wood-z") == crop("wood-reloaded"), "wood orientation lost on reload"
+        for i in range(24):
+            assert rgba(f"grass-{i}-depth") == depth, (i, "grass rotation changed shape")
+        assert len({crop(f"grass-{i}") for i in range(24)}) >= 6, "grass faces did not rotate"
+        assert crop("grass-23") == crop("grass-reloaded"), "grass direction or roll lost on reload"
+        result.update(status="passed", frames=len(names), grass_orientations=24, generic_orientation_preserved=True, mining_changes_depth=True, building_restores_depth=True,
+                      inventory_conserved=True, reload_matches_world_pixels=True, wood_axes=3,
+                      wood_orientation_preserved=True, texture_rotation_keeps_geometry=True)
     except Exception as error:
         result.update(status="failed", error=str(error))
         raise

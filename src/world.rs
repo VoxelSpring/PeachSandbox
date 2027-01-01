@@ -1,3 +1,4 @@
+use crate::block;
 use glam::{IVec3, Vec3};
 use peach_client::{Material, Mesh, MeshPart, Result};
 use peach_core::character::Collider;
@@ -135,10 +136,11 @@ pub fn affected(cell: IVec3) -> BTreeSet<[i32; 3]> {
     keys
 }
 
-pub fn mesh_part(world: &VoxelWorld, key: IVec3) -> Result<Option<MeshPart>> {
-    let mut mesh = Mesh::default();
+pub fn mesh_parts(world: &VoxelWorld, key: IVec3) -> Result<Vec<MeshPart>> {
+    let mut meshes = vec![Mesh::default(); 3 + 24];
     for face in world.mesh_chunk(key).faces {
-        let (color, material) = match face.block {
+        if !block::valid(face.block, 3) { return Err("unknown terrain block state".into()); }
+        let (color, material) = match block::item(face.block) {
             1 => ([132, 153, 160], Material::Stone),
             2 => ([153, 108, 76], Material::Matte),
             3 => ([119, 166, 85], Material::Grass),
@@ -146,12 +148,19 @@ pub fn mesh_part(world: &VoxelWorld, key: IVec3) -> Result<Option<MeshPart>> {
             5 => ([70, 130, 79], Material::Matte),
             _ => return Err("unknown terrain block".into()),
         };
-        mesh.quad(face.corners, color, material);
+        let axis = block::orientation(face.block).map_or(block::texture_axis(face.block) as usize, |r| 3 + r.index() as usize);
+        meshes[axis].quad(face.corners, color, material);
     }
-    if mesh.indices.is_empty() {
-        return Ok(None);
+    let mut parts = Vec::new();
+    for (axis, mesh) in meshes.into_iter().enumerate() {
+        if mesh.indices.is_empty() { continue; }
+        let name = if axis == 0 { format!("terrain/{}/{}/{}", key.x, key.y, key.z) }
+            else { format!("terrain/{}/{}/{}/axis-{axis}", key.x, key.y, key.z) };
+        let mut part = MeshPart::new(name, mesh)?;
+        part.translation = (key * CHUNK_SIZE).as_vec3();
+        if axis < 3 { part.texture_axis = block::texture_axis([4, 6, 7][axis]); }
+        else { part.texture_orientation = Some(peach_client::TextureOrientation::from_index((axis - 3) as u8)?); }
+        parts.push(part);
     }
-    let mut part = MeshPart::new(format!("terrain/{}/{}/{}", key.x, key.y, key.z), mesh)?;
-    part.translation = (key * CHUNK_SIZE).as_vec3();
-    Ok(Some(part))
+    Ok(parts)
 }
