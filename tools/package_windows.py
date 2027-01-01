@@ -30,11 +30,11 @@ def main():
         event = json.loads(line)
         if event.get("reason") != "compiler-artifact":
             continue
-        manifest = Path(event["manifest_path"])
+        dependency_manifest = Path(event["manifest_path"])
         # The five PeachCore packages share the complete LICENSE shipped above.
-        if manifest.parent.name in {"peach-audio", "peach-client", "peach-core", "peach-save", "peach-voxel"}:
+        if dependency_manifest.parent.name in {"peach-audio", "peach-client", "peach-core", "peach-save", "peach-voxel"}:
             continue
-        if manifest == root / "Cargo.toml":
+        if dependency_manifest == root / "Cargo.toml":
             continue
         messages.append(line)
     docs = Path(subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip()) / "share/doc/rust"
