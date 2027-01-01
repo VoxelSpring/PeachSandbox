@@ -39,7 +39,7 @@ def main():
     notices = engine.dependency_notices(messages, docs)
     (payload / "THIRD-PARTY.txt").write_text(notices, encoding="utf-8")
     shutil.copyfile(docs / "COPYRIGHT-library.html", payload / "RUST-LIBRARY.html")
-    build = {"game": "PeachSandbox", "version": "0.2.0", "commit": os.environ["GITHUB_SHA"],
+    build = {"game": "PeachSandbox", "version": "0.3.0", "commit": os.environ["GITHUB_SHA"],
              "engine_commit": "030761f82c900ff91103841d35967d807ba895a9",
              "source": "https://github.com/VoxelSpring/PeachSandbox", "signature": "unsigned-development-build"}
     (payload / "build.json").write_text(json.dumps(build, indent=2), encoding="utf-8")

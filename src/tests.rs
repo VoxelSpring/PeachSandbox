@@ -79,19 +79,18 @@ fn real_input_mines_and_replaces_one_block_with_conserved_inventory() {
     let cell = game.target(false).unwrap();
     let block = game.world.get(cell);
     let before = game.inventory.counts[block as usize - 1];
-    step(
-        &mut game,
-        &mut clock,
-        0,
-        &[Action::Key(Button::Primary, true)],
-    );
+    let duration = crate::mining::duration(block) as u64;
+    step(&mut game, &mut clock, 0, &[Action::Key(Button::Primary, true)]);
+    assert_eq!(game.world.get(cell), block, "a click must not instantly mine");
+    assert_eq!(game.inventory.counts[block as usize - 1], before);
+    for n in 1..duration { step(&mut game, &mut clock, n, &[]); }
     assert_eq!(game.world.get(cell), 0);
     assert_eq!(game.inventory.counts[block as usize - 1], before + 1);
     game.inventory.selected = block as usize - 1;
     step(
         &mut game,
         &mut clock,
-        1,
+        duration,
         &[
             Action::Key(Button::Primary, false),
             Action::Key(Button::Secondary, true),
@@ -333,55 +332,35 @@ fn first_version_save_without_orientation_loads_without_world_or_inventory_loss(
 }
 
 #[test]
-fn hold_repeats_after_delay_and_bag_requires_releasing_the_mouse() {
+fn continuous_mining_restarts_each_block_and_bag_requires_releasing_the_mouse() {
     let mut game = Sandbox::new(42).unwrap();
     game.inventory.selected = 0;
-    for z in 27..=30 {
-        assert!(game.edit_on_face(IVec3::new(32, 7, z), true, IVec3::Y));
-    }
+    for z in 27..=30 { assert!(game.edit_on_face(IVec3::new(32, 7, z), true, IVec3::Y)); }
     game.camera.pitch = 0.;
     game.refresh_ui();
     assert_eq!(game.dynamic().len(), 12);
     let mut clock = Clock::default();
-    step(
-        &mut game,
-        &mut clock,
-        0,
-        &[Action::Key(Button::Primary, true)],
-    );
+    step(&mut game, &mut clock, 0, &[Action::Key(Button::Primary, true)]);
+    assert_eq!(game.mined, 0);
+    for n in 1..108 { step(&mut game, &mut clock, n, &[]); }
     assert_eq!(game.mined, 1);
-    for n in 1..18 {
-        step(&mut game, &mut clock, n, &[]);
-    }
-    assert_eq!(game.mined, 1);
-    step(&mut game, &mut clock, 18, &[]);
-    assert_eq!(game.mined, 2);
+    for n in 108..128 { step(&mut game, &mut clock, n, &[]); }
+    assert_eq!(game.mined, 1, "the next block needs its own full duration");
     game.ui_event(UiEvent::Click("bag"));
-    step(&mut game, &mut clock, 19, &[]);
+    step(&mut game, &mut clock, 128, &[]);
+    assert!(game.mining().is_none());
     assert!(game.dynamic().is_empty());
+    assert!(game.models().iter().all(|model| !model.visible));
     game.ui_event(UiEvent::Click("bag"));
-    step(&mut game, &mut clock, 20, &[]);
-    for n in 21..50 {
-        step(&mut game, &mut clock, n, &[]);
-    }
+    step(&mut game, &mut clock, 129, &[]);
+    for n in 130..160 { step(&mut game, &mut clock, n, &[]); }
+    assert_eq!(game.mined, 1);
+    step(&mut game, &mut clock, 160, &[Action::Key(Button::Primary, false)]);
+    step(&mut game, &mut clock, 161, &[Action::Key(Button::Primary, true)]);
+    for n in 162..268 { step(&mut game, &mut clock, n, &[]); }
+    assert_eq!(game.mined, 1);
+    step(&mut game, &mut clock, 268, &[]);
     assert_eq!(game.mined, 2);
-    step(
-        &mut game,
-        &mut clock,
-        50,
-        &[Action::Key(Button::Primary, false)],
-    );
-    step(
-        &mut game,
-        &mut clock,
-        51,
-        &[Action::Key(Button::Primary, true)],
-    );
-    assert_eq!(game.mined, 3);
-    for n in 52..70 {
-        step(&mut game, &mut clock, n, &[]);
-    }
-    assert_eq!(game.mined, 4);
 }
 
 #[test]
@@ -513,4 +492,94 @@ fn version_two_wood_states_migrate_and_invalid_orientation_ids_are_rejected() {
     assert!(save::decode(&save::encode(&bad, &game.world).unwrap()).is_err());
     drop(loaded);
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn each_material_requires_its_full_hold_duration_and_only_then_grants_inventory() {
+    for (material, ticks) in [(1, 108), (2, 36), (3, 42), (4, 72), (5, 24)] {
+        let mut game = Sandbox::new(42).unwrap();
+        let cell = IVec3::new(32, 7, 30);
+        game.inventory.selected = material - 1;
+        game.inventory.counts[material - 1] = 2;
+        assert!(game.edit_on_face(cell, true, IVec3::Y));
+        game.camera.pitch = 0.;
+        game.refresh_ui();
+        assert_eq!(game.target(false), Some(cell));
+        let before = game.world.to_bytes();
+        let parts: Vec<_> = game.mesh_parts().iter().map(|p| p.revision()).collect();
+        let mut clock = Clock::default();
+        step(&mut game, &mut clock, 0, &[Action::Key(Button::Primary, true)]);
+        for n in 1..ticks - 1 { step(&mut game, &mut clock, n, &[]); }
+        assert_eq!(game.world.to_bytes(), before);
+        assert_eq!(game.mesh_parts().iter().map(|p| p.revision()).collect::<Vec<_>>(), parts);
+        assert_eq!(game.inventory.counts[material - 1], 1);
+        assert_eq!(game.mining().unwrap().elapsed as u64, ticks - 1);
+        step(&mut game, &mut clock, ticks - 1, &[]);
+        assert_eq!(game.world.get(cell), 0);
+        assert_eq!(game.inventory.counts[material - 1], 2);
+        assert_eq!(game.mined, 1);
+        assert!(game.mining().is_none());
+        assert!(game.models().iter().find(|m| m.key == "feedback/debris").unwrap().visible);
+    }
+}
+
+#[test]
+fn release_target_change_and_invalid_inventory_cancel_partial_mining() {
+    let mut game = Sandbox::new(42).unwrap();
+    let cell = IVec3::new(32, 7, 30);
+    game.inventory.selected = 0;
+    assert!(game.edit_on_face(cell, true, IVec3::Y));
+    assert!(game.edit_on_face(cell + IVec3::X, true, IVec3::Y));
+    game.camera.pitch = 0.;
+    let mut clock = Clock::default();
+    step(&mut game, &mut clock, 0, &[Action::Key(Button::Primary, true)]);
+    for n in 1..20 { step(&mut game, &mut clock, n, &[]); }
+    assert_eq!(game.mining().unwrap().elapsed, 20);
+    step(&mut game, &mut clock, 20, &[Action::Key(Button::Primary, false)]);
+    assert!(game.mining().is_none());
+    step(&mut game, &mut clock, 21, &[Action::Key(Button::Primary, true)]);
+    assert_eq!(game.mining().unwrap().elapsed, 1);
+    game.camera.yaw = 0.5;
+    step(&mut game, &mut clock, 22, &[]);
+    assert_eq!(game.mining().unwrap().cell, cell + IVec3::X);
+    assert_eq!(game.mining().unwrap().elapsed, 1);
+    game.inventory.counts[0] = CAPACITY;
+    step(&mut game, &mut clock, 23, &[]);
+    assert!(game.mining().is_none());
+    assert_eq!(game.world.get(cell), 1);
+    assert_eq!(game.world.get(cell + IVec3::X), 1);
+    assert!(game.message.contains("已满"));
+    game.inventory.counts[0] -= 1;
+    game.camera.yaw = std::f32::consts::PI;
+    step(&mut game, &mut clock, 24, &[]);
+    assert!(game.mining().is_none());
+    assert_eq!(game.mined, 0);
+}
+
+#[test]
+fn incomplete_mining_is_not_saved_and_feedback_settles_without_world_changes() {
+    let mut game = Sandbox::new(42).unwrap();
+    let cell = game.target(false).unwrap();
+    let block = game.world.get(cell);
+    let mut clock = Clock::default();
+    let idle = game.models()[0].mesh.vertices.clone();
+    step(&mut game, &mut clock, 0, &[Action::Key(Button::Primary, true)]);
+    for n in 1..9 { step(&mut game, &mut clock, n, &[]); }
+    assert_ne!(game.models()[0].mesh.vertices, idle);
+    assert!(game.models().iter().find(|m| m.key == "feedback/cracks").unwrap().visible);
+    let data = save::encode(&game.snapshot(), &game.world).unwrap();
+    let (snapshot, world) = save::decode(&data).unwrap();
+    let loaded = Sandbox::from_snapshot(snapshot, world).unwrap();
+    assert_eq!(loaded.world.get(cell), block);
+    assert!(loaded.mining().is_none());
+    assert!(loaded.models().iter().filter(|m| m.key != "feedback/hand").all(|m| !m.visible));
+    for n in 9..crate::mining::duration(block) as u64 { step(&mut game, &mut clock, n, &[]); }
+    let terrain = game.world.to_bytes();
+    let inventory = game.inventory.clone();
+    let start = crate::mining::duration(block) as u64;
+    step(&mut game, &mut clock, start, &[Action::Key(Button::Primary, false)]);
+    for n in start + 1..start + 40 { step(&mut game, &mut clock, n, &[]); }
+    assert!(game.models().iter().filter(|m| m.key != "feedback/hand").all(|m| !m.visible));
+    assert_eq!(game.world.to_bytes(), terrain);
+    assert_eq!(game.inventory, inventory);
 }
