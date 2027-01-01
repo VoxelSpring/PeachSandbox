@@ -11,7 +11,7 @@ pub mod save;
 pub mod validation;
 pub mod world;
 
-pub const ENGINE_REVISION: &str = "bb564c97f744a5ad5d27550084a5dd7e8e458f4c";
+pub const ENGINE_REVISION: &str = "cb71ba19d48cb1c9fc4ac9bd5c43a8e8d8a3a73f";
 pub const SOURCE: &str = "https://github.com/VoxelSpring/PeachSandbox";
 
 pub fn revision() -> &'static str {

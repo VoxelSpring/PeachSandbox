@@ -971,7 +971,11 @@ fn inventory_cards_select_empty_or_full_materials_without_moving_items() {
     );
     assert!(!game.bag_open && !game.pointer_ui());
     assert!(game.widgets().iter().any(|widget| widget.id == "stone"));
-    assert!(game.widgets().iter().all(|widget| !widget.id.starts_with("bag-")));
+    assert!(
+        game.widgets()
+            .iter()
+            .all(|widget| !widget.id.starts_with("bag-"))
+    );
     assert_eq!(game.inventory.counts, counts);
 }
 

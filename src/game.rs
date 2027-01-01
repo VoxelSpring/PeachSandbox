@@ -459,22 +459,32 @@ impl Sandbox {
             .shortcut("R")
             .place(
                 [1., 0.],
-                if self.bag_open { [-80., 15.] } else { [-104., 68.] },
+                if self.bag_open {
+                    [-80., 15.]
+                } else {
+                    [-104., 68.]
+                },
                 [96., 48.],
             ),
             Widget::button("save", if self.dirty { "保存*" } else { "已保存" })
                 .shortcut("F")
                 .place(
                     if self.bag_open { [0.5, 0.] } else { [1., 0.] },
-                    if self.bag_open { [184., 292.] } else { [-16., 68.] },
+                    if self.bag_open {
+                        [184., 292.]
+                    } else {
+                        [-16., 68.]
+                    },
                     [80., 48.],
                 ),
         ];
         if !self.bag_open {
-            self.widgets.push(
-                Widget::label("status", self.message.clone())
-                    .place([0., 0.], [16., 68.], [248., 48.]),
-            );
+            self.widgets
+                .push(Widget::label("status", self.message.clone()).place(
+                    [0., 0.],
+                    [16., 68.],
+                    [248., 48.],
+                ));
             let hint = target.map_or_else(
                 || "对准 6 米内的方块进行拆建".to_owned(),
                 |(_, id, normal)| {

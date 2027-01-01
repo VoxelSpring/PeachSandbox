@@ -35,7 +35,7 @@ Windows x64 云端构建产物为 PeachSandbox-windows-x64。完整解压后运�
 
 ## 开发
 
-游戏目录与 PeachCore 并列。Cargo 直接依赖公开引擎的固定提交 bb564c97f744a5ad5d27550084a5dd7e8e458f4c，可独立检出构建，无需本地编辑器工程。
+游戏目录与 PeachCore 并列。Cargo 直接依赖公开引擎的固定提交 cb71ba19d48cb1c9fc4ac9bd5c43a8e8d8a3a73f，可独立检出构建，无需本地编辑器工程。
 
 Rust 构建、测试、Clippy、格式和真实 DX12 画面校验全部在 .github/workflows/game.yml 运行，本地不编译 Rust。CI 检查采集、放置、碰撞、背包守恒、保存恢复、坏存档保护、画面变化及恢复一致性，并启动打包后的原生窗口检查首帧与退出保存。
 
@@ -43,6 +43,6 @@ Rust 构建、测试、Clippy、格式和真实 DX12 画面校验全部在 .gith
 
 源码：https://github.com/VoxelSpring/PeachSandbox
 
-引擎：https://github.com/VoxelSpring/PeachCore/tree/bb564c97f744a5ad5d27550084a5dd7e8e458f4c
+引擎：https://github.com/VoxelSpring/PeachCore/tree/cb71ba19d48cb1c9fc4ac9bd5c43a8e8d8a3a73f
 
 许可见 LICENSE。引擎与本项目采用 PeachCore 非商业使用与源码公开许可 1.0；第三方字体与库保留各自许可，发布包附实际构建依赖声明。

@@ -218,12 +218,7 @@ fn inventory_capture(dir: &Path) -> Result<Vec<Value>> {
     sim.step(&mut game, &[]);
     assert_eq!(game.inventory.selected, 4);
     assert_eq!(game.inventory.counts, counts);
-    frames.push(take(
-        dir,
-        "inventory-bag-empty-selected",
-        &game,
-        &mut gpu,
-    )?);
+    frames.push(take(dir, "inventory-bag-empty-selected", &game, &mut gpu)?);
     sim.step(&mut game, &[Action::Key(Button::Reload, true)]);
     sim.step(&mut game, &[Action::Key(Button::Reload, false)]);
     assert!(!game.bag_open);

@@ -5,11 +5,13 @@ use crate::{
 };
 use peach_client::ui::{Widget, WidgetIcon};
 
-pub(crate) const SLOT_IDS: [&str; KINDS] = [
-    "stone", "soil", "grass", "wood", "leaves",
-];
+pub(crate) const SLOT_IDS: [&str; KINDS] = ["stone", "soil", "grass", "wood", "leaves"];
 pub(crate) const BAG_IDS: [&str; KINDS] = [
-    "bag-stone", "bag-soil", "bag-grass", "bag-wood", "bag-leaves",
+    "bag-stone",
+    "bag-soil",
+    "bag-grass",
+    "bag-wood",
+    "bag-leaves",
 ];
 
 const USES: [&str; KINDS] = [
@@ -51,12 +53,7 @@ pub(crate) fn hotbar(widgets: &mut Vec<Widget>, inventory: &Inventory) {
     }
 }
 
-pub(crate) fn backpack(
-    widgets: &mut Vec<Widget>,
-    inventory: &Inventory,
-    mined: u64,
-    placed: u64,
-) {
+pub(crate) fn backpack(widgets: &mut Vec<Widget>, inventory: &Inventory, mined: u64, placed: u64) {
     let total: u32 = inventory.counts.iter().map(|count| u32::from(*count)).sum();
     let kinds = inventory.counts.iter().filter(|count| **count != 0).count();
     widgets.push(
@@ -73,11 +70,7 @@ pub(crate) fn backpack(
                 .detail(format!("{} / {CAPACITY}", inventory.counts[index]))
                 .selected(inventory.selected == index)
                 .muted(inventory.counts[index] == 0)
-                .place(
-                    [0.5, 0.],
-                    [-128., 68. + index as f32 * 52.],
-                    [192., 48.],
-                ),
+                .place([0.5, 0.], [-128., 68. + index as f32 * 52.], [192., 48.]),
         );
     }
     let selected = inventory.selected;
@@ -90,21 +83,26 @@ pub(crate) fn backpack(
         )
         .place([0.5, 0.], [112., 124.], [224., 48.]),
     );
-    widgets.push(
-        Widget::label("inventory-use", USES[selected])
-            .place([0.5, 0.], [112., 180.], [224., 48.]),
-    );
+    widgets.push(Widget::label("inventory-use", USES[selected]).place(
+        [0.5, 0.],
+        [112., 180.],
+        [224., 48.],
+    ));
     let availability = match count {
         0 => "库存为零 · 暂不能放置\n靠近地面物品可拾取".to_owned(),
         CAPACITY => "库存已满 · 地面物品保留\n放置材料后可继续拾取".to_owned(),
         _ => format!("现有 {count} 件 · 放置消耗 1 件\n采集 {mined} 次 · 建造 {placed} 次"),
     };
+    widgets.push(Widget::label("inventory-availability", availability).place(
+        [0.5, 0.],
+        [112., 236.],
+        [224., 48.],
+    ));
     widgets.push(
-        Widget::label("inventory-availability", availability)
-            .place([0.5, 0.], [112., 236.], [224., 48.]),
-    );
-    widgets.push(
-        Widget::label("inventory-help", "点击材料切换\nQ 轮换 · R 返回")
-            .place([0.5, 0.], [68., 292.], [136., 48.]),
+        Widget::label("inventory-help", "点击材料切换\nQ 轮换 · R 返回").place(
+            [0.5, 0.],
+            [68., 292.],
+            [136., 48.],
+        ),
     );
 }

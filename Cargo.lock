@@ -1035,7 +1035,7 @@ checksum = "7a28d003a040eac4d70a6c40185593e79451f27a6e870dcdfb90b53fa7b2083b"
 [[package]]
 name = "peach-audio"
 version = "0.1.0"
-source = "git+https://github.com/VoxelSpring/PeachCore.git?rev=bb564c97f744a5ad5d27550084a5dd7e8e458f4c#bb564c97f744a5ad5d27550084a5dd7e8e458f4c"
+source = "git+https://github.com/VoxelSpring/PeachCore.git?rev=cb71ba19d48cb1c9fc4ac9bd5c43a8e8d8a3a73f#cb71ba19d48cb1c9fc4ac9bd5c43a8e8d8a3a73f"
 dependencies = [
  "windows-sys 0.61.2",
 ]
@@ -1043,7 +1043,7 @@ dependencies = [
 [[package]]
 name = "peach-client"
 version = "0.1.0"
-source = "git+https://github.com/VoxelSpring/PeachCore.git?rev=bb564c97f744a5ad5d27550084a5dd7e8e458f4c#bb564c97f744a5ad5d27550084a5dd7e8e458f4c"
+source = "git+https://github.com/VoxelSpring/PeachCore.git?rev=cb71ba19d48cb1c9fc4ac9bd5c43a8e8d8a3a73f#cb71ba19d48cb1c9fc4ac9bd5c43a8e8d8a3a73f"
 dependencies = [
  "bytemuck",
  "glam",
@@ -1060,7 +1060,7 @@ dependencies = [
 [[package]]
 name = "peach-core"
 version = "0.1.0"
-source = "git+https://github.com/VoxelSpring/PeachCore.git?rev=bb564c97f744a5ad5d27550084a5dd7e8e458f4c#bb564c97f744a5ad5d27550084a5dd7e8e458f4c"
+source = "git+https://github.com/VoxelSpring/PeachCore.git?rev=cb71ba19d48cb1c9fc4ac9bd5c43a8e8d8a3a73f#cb71ba19d48cb1c9fc4ac9bd5c43a8e8d8a3a73f"
 dependencies = [
  "glam",
 ]
@@ -1081,12 +1081,12 @@ dependencies = [
 [[package]]
 name = "peach-save"
 version = "0.1.0"
-source = "git+https://github.com/VoxelSpring/PeachCore.git?rev=bb564c97f744a5ad5d27550084a5dd7e8e458f4c#bb564c97f744a5ad5d27550084a5dd7e8e458f4c"
+source = "git+https://github.com/VoxelSpring/PeachCore.git?rev=cb71ba19d48cb1c9fc4ac9bd5c43a8e8d8a3a73f#cb71ba19d48cb1c9fc4ac9bd5c43a8e8d8a3a73f"
 
 [[package]]
 name = "peach-voxel"
 version = "0.1.0"
-source = "git+https://github.com/VoxelSpring/PeachCore.git?rev=bb564c97f744a5ad5d27550084a5dd7e8e458f4c#bb564c97f744a5ad5d27550084a5dd7e8e458f4c"
+source = "git+https://github.com/VoxelSpring/PeachCore.git?rev=cb71ba19d48cb1c9fc4ac9bd5c43a8e8d8a3a73f#cb71ba19d48cb1c9fc4ac9bd5c43a8e8d8a3a73f"
 dependencies = [
  "glam",
  "peach-core",

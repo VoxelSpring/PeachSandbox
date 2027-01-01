@@ -9,10 +9,10 @@ description = "A single-player voxel sandbox built on PeachCore"
 
 [dependencies]
 glam = "=0.34.4"
-peach-client = { git = "https://github.com/VoxelSpring/PeachCore.git", rev = "bb564c97f744a5ad5d27550084a5dd7e8e458f4c", features = ["shared-fonts"] }
-peach-core = { git = "https://github.com/VoxelSpring/PeachCore.git", rev = "bb564c97f744a5ad5d27550084a5dd7e8e458f4c" }
-peach-save = { git = "https://github.com/VoxelSpring/PeachCore.git", rev = "bb564c97f744a5ad5d27550084a5dd7e8e458f4c" }
-peach-voxel = { git = "https://github.com/VoxelSpring/PeachCore.git", rev = "bb564c97f744a5ad5d27550084a5dd7e8e458f4c" }
+peach-client = { git = "https://github.com/VoxelSpring/PeachCore.git", rev = "cb71ba19d48cb1c9fc4ac9bd5c43a8e8d8a3a73f", features = ["shared-fonts"] }
+peach-core = { git = "https://github.com/VoxelSpring/PeachCore.git", rev = "cb71ba19d48cb1c9fc4ac9bd5c43a8e8d8a3a73f" }
+peach-save = { git = "https://github.com/VoxelSpring/PeachCore.git", rev = "cb71ba19d48cb1c9fc4ac9bd5c43a8e8d8a3a73f" }
+peach-voxel = { git = "https://github.com/VoxelSpring/PeachCore.git", rev = "cb71ba19d48cb1c9fc4ac9bd5c43a8e8d8a3a73f" }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.145"
 
