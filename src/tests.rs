@@ -216,7 +216,9 @@ fn backup_is_used_and_future_or_invalid_payloads_are_rejected() {
     for length in [0, 8, 11, 20, data.len() - 1] {
         assert!(save::decode(&data[..length]).is_err());
     }
-    SaveStore::new(&root).save("world", save::VERSION + 1, &data).unwrap();
+    SaveStore::new(&root)
+        .save("world", save::VERSION + 1, &data)
+        .unwrap();
     assert!(save::read(&root).is_err());
     drop(game);
     std::fs::remove_dir_all(root).unwrap();
@@ -242,8 +244,17 @@ fn wood_uses_all_six_surface_normals_and_mines_to_one_inventory_slot() {
     let mut game = Sandbox::new(42).unwrap();
     game.inventory.selected = 3;
     let count = game.inventory.counts[3];
-    for (i, (normal, id)) in [(IVec3::X, WOOD_X), (IVec3::NEG_X, WOOD_X), (IVec3::Y, WOOD_Y),
-        (IVec3::NEG_Y, WOOD_Y), (IVec3::Z, WOOD_Z), (IVec3::NEG_Z, WOOD_Z)].into_iter().enumerate() {
+    for (i, (normal, id)) in [
+        (IVec3::X, WOOD_X),
+        (IVec3::NEG_X, WOOD_X),
+        (IVec3::Y, WOOD_Y),
+        (IVec3::NEG_Y, WOOD_Y),
+        (IVec3::Z, WOOD_Z),
+        (IVec3::NEG_Z, WOOD_Z),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let cell = IVec3::new(40 + i as i32 * 2, 20, 40);
         assert!(game.edit_on_face(cell, true, normal));
         assert_eq!(game.world.get(cell), id);
@@ -251,11 +262,22 @@ fn wood_uses_all_six_surface_normals_and_mines_to_one_inventory_slot() {
     }
     assert_eq!(game.inventory.counts[3], count);
     assert_eq!((game.mined, game.placed), (6, 6));
-    for (mode, axis) in [(PlacementMode::Vertical, TextureAxis::Y), (PlacementMode::AlongX, TextureAxis::X), (PlacementMode::AlongZ, TextureAxis::Z)] {
+    for (mode, axis) in [
+        (PlacementMode::Vertical, TextureAxis::Y),
+        (PlacementMode::AlongX, TextureAxis::X),
+        (PlacementMode::AlongZ, TextureAxis::Z),
+    ] {
         game.placement_mode = mode;
         assert!(game.edit_on_face(IVec3::new(40, 20, 40), true, IVec3::Y));
-        let part = game.mesh_parts().iter().find(|p| p.translation == Vec3::new(32., 16., 32.) && p.texture_axis == axis).unwrap();
-        assert_eq!(part.mesh().bounds(), Some((Vec3::new(8., 4., 8.), Vec3::new(9., 5., 9.))));
+        let part = game
+            .mesh_parts()
+            .iter()
+            .find(|p| p.translation == Vec3::new(32., 16., 32.) && p.texture_axis == axis)
+            .unwrap();
+        assert_eq!(
+            part.mesh().bounds(),
+            Some((Vec3::new(8., 4., 8.), Vec3::new(9., 5., 9.)))
+        );
         assert!(game.edit(IVec3::new(40, 20, 40), false));
     }
     assert_eq!(game.inventory.counts[3], count);
@@ -314,14 +336,23 @@ fn first_version_save_without_orientation_loads_without_world_or_inventory_loss(
 fn hold_repeats_after_delay_and_bag_requires_releasing_the_mouse() {
     let mut game = Sandbox::new(42).unwrap();
     game.inventory.selected = 0;
-    for z in 27..=30 { assert!(game.edit_on_face(IVec3::new(32, 7, z), true, IVec3::Y)); }
+    for z in 27..=30 {
+        assert!(game.edit_on_face(IVec3::new(32, 7, z), true, IVec3::Y));
+    }
     game.camera.pitch = 0.;
     game.refresh_ui();
     assert_eq!(game.dynamic().len(), 12);
     let mut clock = Clock::default();
-    step(&mut game, &mut clock, 0, &[Action::Key(Button::Primary, true)]);
+    step(
+        &mut game,
+        &mut clock,
+        0,
+        &[Action::Key(Button::Primary, true)],
+    );
     assert_eq!(game.mined, 1);
-    for n in 1..18 { step(&mut game, &mut clock, n, &[]); }
+    for n in 1..18 {
+        step(&mut game, &mut clock, n, &[]);
+    }
     assert_eq!(game.mined, 1);
     step(&mut game, &mut clock, 18, &[]);
     assert_eq!(game.mined, 2);
@@ -330,12 +361,26 @@ fn hold_repeats_after_delay_and_bag_requires_releasing_the_mouse() {
     assert!(game.dynamic().is_empty());
     game.ui_event(UiEvent::Click("bag"));
     step(&mut game, &mut clock, 20, &[]);
-    for n in 21..50 { step(&mut game, &mut clock, n, &[]); }
+    for n in 21..50 {
+        step(&mut game, &mut clock, n, &[]);
+    }
     assert_eq!(game.mined, 2);
-    step(&mut game, &mut clock, 50, &[Action::Key(Button::Primary, false)]);
-    step(&mut game, &mut clock, 51, &[Action::Key(Button::Primary, true)]);
+    step(
+        &mut game,
+        &mut clock,
+        50,
+        &[Action::Key(Button::Primary, false)],
+    );
+    step(
+        &mut game,
+        &mut clock,
+        51,
+        &[Action::Key(Button::Primary, true)],
+    );
     assert_eq!(game.mined, 3);
-    for n in 52..70 { step(&mut game, &mut clock, n, &[]); }
+    for n in 52..70 {
+        step(&mut game, &mut clock, n, &[]);
+    }
     assert_eq!(game.mined, 4);
 }
 
@@ -360,24 +405,36 @@ fn every_material_orientation_conserves_inventory_and_has_cube_collision() {
     use peach_client::{TextureFace, TextureOrientation};
     let mut game = Sandbox::new(42).unwrap();
     let cell = IVec3::new(40, 20, 40);
-    let modes = [PlacementMode::Vertical, PlacementMode::Down, PlacementMode::AlongX,
-        PlacementMode::AgainstX, PlacementMode::AlongZ, PlacementMode::AgainstZ];
+    let modes = [
+        PlacementMode::Vertical,
+        PlacementMode::Down,
+        PlacementMode::AlongX,
+        PlacementMode::AgainstX,
+        PlacementMode::AlongZ,
+        PlacementMode::AgainstZ,
+    ];
     for material in [1, 2, 3, 5] {
         game.inventory.selected = material as usize - 1;
         game.inventory.counts[material as usize - 1] = 1;
-        for (face, mode) in modes.into_iter().enumerate() { for turns in 0..4 {
-            game.placement_mode = mode;
-            game.quarter_turns = turns;
-            assert!(game.edit_on_face(cell, true, IVec3::Y));
-            let id = game.world.get(cell);
-            assert!(block::valid(id, 3));
-            assert_eq!(block::item(id), material);
-            let expected = TextureOrientation::from_index(face as u8 * 4 + turns).unwrap();
-            assert_eq!(block::orientation(id).unwrap_or_default(), expected);
-            assert!(world::colliders(&game.world, cell.as_vec3()).iter().any(|c| c.overlaps(cell.as_vec3())));
-            assert!(game.edit(cell, false));
-            assert_eq!(game.inventory.counts[material as usize - 1], 1);
-        } }
+        for (face, mode) in modes.into_iter().enumerate() {
+            for turns in 0..4 {
+                game.placement_mode = mode;
+                game.quarter_turns = turns;
+                assert!(game.edit_on_face(cell, true, IVec3::Y));
+                let id = game.world.get(cell);
+                assert!(block::valid(id, 3));
+                assert_eq!(block::item(id), material);
+                let expected = TextureOrientation::from_index(face as u8 * 4 + turns).unwrap();
+                assert_eq!(block::orientation(id).unwrap_or_default(), expected);
+                assert!(
+                    world::colliders(&game.world, cell.as_vec3())
+                        .iter()
+                        .any(|c| c.overlaps(cell.as_vec3()))
+                );
+                assert!(game.edit(cell, false));
+                assert_eq!(game.inventory.counts[material as usize - 1], 1);
+            }
+        }
     }
     // Grass stays upright in auto mode even on the underside of another block.
     assert_eq!(PlacementMode::Auto.face(3, IVec3::NEG_Y), TextureFace::Up);
@@ -406,8 +463,15 @@ fn generic_orientation_and_rotation_controls_survive_a_checkpoint() {
     assert_eq!(loaded.placement_mode, PlacementMode::Down);
     assert_eq!(loaded.quarter_turns, 1);
     let rotation = block::orientation(id).unwrap();
-    let part = loaded.mesh_parts().iter().find(|p| p.texture_orientation == Some(rotation)).unwrap();
-    assert_eq!(part.mesh().bounds(), Some((Vec3::new(8., 4., 8.), Vec3::new(9., 5., 9.))));
+    let part = loaded
+        .mesh_parts()
+        .iter()
+        .find(|p| p.texture_orientation == Some(rotation))
+        .unwrap();
+    assert_eq!(
+        part.mesh().bounds(),
+        Some((Vec3::new(8., 4., 8.), Vec3::new(9., 5., 9.)))
+    );
     loaded.inventory.counts[2] = CAPACITY;
     assert!(!loaded.edit(cell, false));
     assert_eq!(loaded.world.get(cell), id);

@@ -232,29 +232,55 @@ impl Sandbox {
     }
 
     pub fn edit(&mut self, cell: IVec3, place: bool) -> bool {
-        let normal = self.aimed().map_or(IVec3::Y, |hit| hit.hit.normal.as_ivec3());
+        let normal = self
+            .aimed()
+            .map_or(IVec3::Y, |hit| hit.hit.normal.as_ivec3());
         self.edit_on_face(cell, place, normal)
     }
 
     pub fn edit_on_face(&mut self, cell: IVec3, place: bool, normal: IVec3) -> bool {
-        if self.bag_open { return self.reject("请先关闭背包再操作"); }
-        if !world::in_bounds(cell) { return self.reject("已到达世界的建造边界"); }
-        if cell.y == 0 { return self.reject("基岩不能采集或替换"); }
-        if place && ![IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z].contains(&normal) {
+        if self.bag_open {
+            return self.reject("请先关闭背包再操作");
+        }
+        if !world::in_bounds(cell) {
+            return self.reject("已到达世界的建造边界");
+        }
+        if cell.y == 0 {
+            return self.reject("基岩不能采集或替换");
+        }
+        if place
+            && ![
+                IVec3::X,
+                IVec3::NEG_X,
+                IVec3::Y,
+                IVec3::NEG_Y,
+                IVec3::Z,
+                IVec3::NEG_Z,
+            ]
+            .contains(&normal)
+        {
             return self.reject("请对准方块表面放置");
         }
         let old = self.world.get(cell);
         let block;
         if place {
-            if old != 0 { return self.reject("这里已有方块"); }
-            if world::solid(cell).overlaps(self.player.feet) { return self.reject("不能在角色身体内放置"); }
-            block = self.placement_mode.place(self.inventory.block(), self.quarter_turns, normal);
+            if old != 0 {
+                return self.reject("这里已有方块");
+            }
+            if world::solid(cell).overlaps(self.player.feet) {
+                return self.reject("不能在角色身体内放置");
+            }
+            block = self
+                .placement_mode
+                .place(self.inventory.block(), self.quarter_turns, normal);
             if !self.inventory.consume() {
                 return self.reject("当前材料不足 · 先采集一些");
             }
             self.placed = self.placed.saturating_add(1);
         } else {
-            if old == 0 { return self.reject("这里没有可采集的方块"); }
+            if old == 0 {
+                return self.reject("这里没有可采集的方块");
+            }
             if !self.inventory.add(block::item(old)) {
                 return self.reject("该材料已满 · 请先使用一些");
             }
@@ -279,12 +305,34 @@ impl Sandbox {
     }
 
     pub fn refresh_ui(&mut self) {
-        let target = self.aimed().map(|hit| (hit.cell, hit.block, hit.hit.normal.as_ivec3()));
-        self.update_outline(if self.bag_open { None } else { target.map(|hit| hit.0) });
-        if self.ui_state.as_ref().is_some_and(|state| state.message == self.message
-            && state.inventory == self.inventory && state.bag == self.bag_open && state.dirty == self.dirty
-            && state.mode == self.placement_mode && state.turns == self.quarter_turns && state.target == target) { return; }
-        self.ui_state = Some(UiState { message: self.message.clone(), inventory: self.inventory.clone(), bag: self.bag_open, dirty: self.dirty, mode: self.placement_mode, turns: self.quarter_turns, target });
+        let target = self
+            .aimed()
+            .map(|hit| (hit.cell, hit.block, hit.hit.normal.as_ivec3()));
+        self.update_outline(if self.bag_open {
+            None
+        } else {
+            target.map(|hit| hit.0)
+        });
+        if self.ui_state.as_ref().is_some_and(|state| {
+            state.message == self.message
+                && state.inventory == self.inventory
+                && state.bag == self.bag_open
+                && state.dirty == self.dirty
+                && state.mode == self.placement_mode
+                && state.turns == self.quarter_turns
+                && state.target == target
+        }) {
+            return;
+        }
+        self.ui_state = Some(UiState {
+            message: self.message.clone(),
+            inventory: self.inventory.clone(),
+            bag: self.bag_open,
+            dirty: self.dirty,
+            mode: self.placement_mode,
+            turns: self.quarter_turns,
+            target,
+        });
         self.widgets = vec![
             Widget::label("status", self.message.clone()).place([0., 0.], [16., 68.], [300., 48.]),
             Widget::button(
@@ -302,15 +350,43 @@ impl Sandbox {
                 .place([1., 0.], [-16., 68.], [80., 48.]),
         ];
         if !self.bag_open {
-            let hint = target.map_or_else(|| "对准 6 米内的方块进行拆建".to_owned(), |(_, id, normal)| {
-                let name = NAMES[block::item(id) as usize - 1];
-                if self.inventory.block() == 4 { format!("选中：{name}\n木材将{}", block::axis_label(self.placement_mode.axis(normal))) }
-                else { format!("选中：{name}\n放置：{} · 旋转 {}°", self.placement_mode.label(), self.quarter_turns as u16 * 90) }
-            });
-            self.widgets.push(Widget::label("target", hint).place([0., 0.], [16., 124.], [280., 48.]));
-            self.widgets.push(Widget::button("axis", self.placement_mode.label()).shortcut("F1").place([1., 0.], [-16., 124.], [168., 48.]));
+            let hint = target.map_or_else(
+                || "对准 6 米内的方块进行拆建".to_owned(),
+                |(_, id, normal)| {
+                    let name = NAMES[block::item(id) as usize - 1];
+                    if self.inventory.block() == 4 {
+                        format!(
+                            "选中：{name}\n木材将{}",
+                            block::axis_label(self.placement_mode.axis(normal))
+                        )
+                    } else {
+                        format!(
+                            "选中：{name}\n放置：{} · 旋转 {}°",
+                            self.placement_mode.label(),
+                            self.quarter_turns as u16 * 90
+                        )
+                    }
+                },
+            );
+            self.widgets.push(Widget::label("target", hint).place(
+                [0., 0.],
+                [16., 124.],
+                [280., 48.],
+            ));
+            self.widgets.push(
+                Widget::button("axis", self.placement_mode.label())
+                    .shortcut("F1")
+                    .place([1., 0.], [-16., 124.], [168., 48.]),
+            );
             if self.inventory.block() != 4 {
-                self.widgets.push(Widget::button("rotate", format!("旋转 {}°", self.quarter_turns as u16 * 90)).shortcut("F2").place([1., 0.], [-16., 180.], [168., 48.]));
+                self.widgets.push(
+                    Widget::button(
+                        "rotate",
+                        format!("旋转 {}°", self.quarter_turns as u16 * 90),
+                    )
+                    .shortcut("F2")
+                    .place([1., 0.], [-16., 180.], [168., 48.]),
+                );
             }
         }
         for (i, id) in SLOT_IDS.iter().enumerate() {
@@ -336,21 +412,38 @@ impl Sandbox {
     }
 
     fn update_outline(&mut self, cell: Option<IVec3>) {
-        if self.outlined == cell { return; }
+        if self.outlined == cell {
+            return;
+        }
         self.outlined = cell;
         self.outline.clear();
-        let Some(cell) = cell else { return; };
-        let keys = ["edge0", "edge1", "edge2", "edge3", "edge4", "edge5", "edge6", "edge7", "edge8", "edge9", "edge10", "edge11"];
+        let Some(cell) = cell else {
+            return;
+        };
+        let keys = [
+            "edge0", "edge1", "edge2", "edge3", "edge4", "edge5", "edge6", "edge7", "edge8",
+            "edge9", "edge10", "edge11",
+        ];
         for axis in 0..3 {
-            for a in [-0.503, 0.503] { for b in [-0.503, 0.503] {
-                let mut offset = Vec3::ZERO;
-                offset[(axis + 1) % 3] = a;
-                offset[(axis + 2) % 3] = b;
-                let mut size = Vec3::splat(0.008);
-                size[axis] = 1.014;
-                self.outline.push(DynamicObject { key: keys[self.outline.len()], revision: 0,
-                    body: Cuboid { center: cell.as_vec3() + Vec3::splat(0.5) + offset, size, color: [255, 236, 183], material: Material::Unlit } });
-            } }
+            for a in [-0.503, 0.503] {
+                for b in [-0.503, 0.503] {
+                    let mut offset = Vec3::ZERO;
+                    offset[(axis + 1) % 3] = a;
+                    offset[(axis + 2) % 3] = b;
+                    let mut size = Vec3::splat(0.008);
+                    size[axis] = 1.014;
+                    self.outline.push(DynamicObject {
+                        key: keys[self.outline.len()],
+                        revision: 0,
+                        body: Cuboid {
+                            center: cell.as_vec3() + Vec3::splat(0.5) + offset,
+                            size,
+                            color: [255, 236, 183],
+                            material: Material::Unlit,
+                        },
+                    });
+                }
+            }
         }
     }
 }
@@ -372,10 +465,15 @@ impl Game for Sandbox {
     fn mesh_parts(&self) -> &[MeshPart] {
         &self.parts
     }
-    fn dynamic(&self) -> &[DynamicObject] { &self.outline }
+    fn dynamic(&self) -> &[DynamicObject] {
+        &self.outline
+    }
     fn select_view(&mut self, index: u8) -> bool {
-        if ![1, 2].contains(&index) { return false; }
-        self.pending.push(if index == 1 { "axis" } else { "rotate" });
+        if ![1, 2].contains(&index) {
+            return false;
+        }
+        self.pending
+            .push(if index == 1 { "axis" } else { "rotate" });
         true
     }
     fn widgets(&self) -> &[Widget] {
@@ -438,8 +536,14 @@ impl Game for Sandbox {
             self.dirty = true;
         }
         for id in pending {
-            if id == "axis" { self.placement_mode = self.placement_mode.next_for(self.inventory.block()); self.dirty = true; }
-            if id == "rotate" && self.inventory.block() != 4 { self.quarter_turns = (self.quarter_turns + 1) % 4; self.dirty = true; }
+            if id == "axis" {
+                self.placement_mode = self.placement_mode.next_for(self.inventory.block());
+                self.dirty = true;
+            }
+            if id == "rotate" && self.inventory.block() != 4 {
+                self.quarter_turns = (self.quarter_turns + 1) % 4;
+                self.dirty = true;
+            }
             if id == "save" {
                 save = true;
             }
@@ -461,14 +565,30 @@ impl Game for Sandbox {
             self.camera.eye = self.player.eye();
             self.dirty |= before != (self.player.feet, self.camera.yaw, self.camera.pitch);
             let held = input.held(Button::Primary) || input.held(Button::Secondary);
-            if !held { self.release_required = false; self.repeat = 0; }
+            if !held {
+                self.release_required = false;
+                self.repeat = 0;
+            }
             self.repeat = self.repeat.saturating_sub(1);
             let pressed = input.pressed(Button::Primary) || input.pressed(Button::Secondary);
             if !self.release_required && (pressed || held && self.repeat == 0) {
-                let place = input.pressed(Button::Secondary) || !input.pressed(Button::Primary) && input.held(Button::Secondary);
+                let place = input.pressed(Button::Secondary)
+                    || !input.pressed(Button::Primary) && input.held(Button::Secondary);
                 match self.aimed() {
-                    Some(hit) => { self.edit_on_face(if place { hit.cell + hit.hit.normal.as_ivec3() } else { hit.cell }, place, hit.hit.normal.as_ivec3()); }
-                    None => { self.message = "请对准 6 米内的方块".into(); }
+                    Some(hit) => {
+                        self.edit_on_face(
+                            if place {
+                                hit.cell + hit.hit.normal.as_ivec3()
+                            } else {
+                                hit.cell
+                            },
+                            place,
+                            hit.hit.normal.as_ivec3(),
+                        );
+                    }
+                    None => {
+                        self.message = "请对准 6 米内的方块".into();
+                    }
                 }
                 self.repeat = if pressed { 18 } else { 8 };
             }

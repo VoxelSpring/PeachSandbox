@@ -52,9 +52,15 @@ pub fn capture(dir: &Path) -> Result<()> {
     frames.push(take(dir, "reloaded", &loaded, &mut rebuilt)?);
     let wood = IVec3::new(32, 6, 29);
     game.inventory.selected = 3;
-    for (name, mode) in [("wood-y", PlacementMode::Vertical), ("wood-x", PlacementMode::AlongX), ("wood-z", PlacementMode::AlongZ)] {
+    for (name, mode) in [
+        ("wood-y", PlacementMode::Vertical),
+        ("wood-x", PlacementMode::AlongX),
+        ("wood-z", PlacementMode::AlongZ),
+    ] {
         game.placement_mode = mode;
-        if game.world.get(wood) != 0 { assert!(game.edit(wood, false)); }
+        if game.world.get(wood) != 0 {
+            assert!(game.edit(wood, false));
+        }
         assert!(game.edit_on_face(wood, true, IVec3::Y));
         frames.push(take(dir, name, &game, &mut gpu)?);
     }
@@ -65,15 +71,28 @@ pub fn capture(dir: &Path) -> Result<()> {
     frames.push(take(dir, "wood-reloaded", &loaded, &mut rebuilt)?);
     game.inventory.selected = 2;
     game.inventory.counts[2] = 1;
-    let modes = [PlacementMode::Vertical, PlacementMode::Down, PlacementMode::AlongX,
-        PlacementMode::AgainstX, PlacementMode::AlongZ, PlacementMode::AgainstZ];
-    for (face, mode) in modes.into_iter().enumerate() { for turns in 0..4 {
-        assert!(game.edit(wood, false));
-        game.placement_mode = mode;
-        game.quarter_turns = turns;
-        assert!(game.edit_on_face(wood, true, IVec3::Y));
-        frames.push(take(dir, &format!("grass-{}", face * 4 + turns as usize), &game, &mut gpu)?);
-    } }
+    let modes = [
+        PlacementMode::Vertical,
+        PlacementMode::Down,
+        PlacementMode::AlongX,
+        PlacementMode::AgainstX,
+        PlacementMode::AlongZ,
+        PlacementMode::AgainstZ,
+    ];
+    for (face, mode) in modes.into_iter().enumerate() {
+        for turns in 0..4 {
+            assert!(game.edit(wood, false));
+            game.placement_mode = mode;
+            game.quarter_turns = turns;
+            assert!(game.edit_on_face(wood, true, IVec3::Y));
+            frames.push(take(
+                dir,
+                &format!("grass-{}", face * 4 + turns as usize),
+                &game,
+                &mut gpu,
+            )?);
+        }
+    }
     let checkpoint = save::encode(&game.snapshot(), &game.world)?;
     let (snapshot, world) = save::decode(&checkpoint)?;
     let loaded = Sandbox::from_snapshot(snapshot, world)?;

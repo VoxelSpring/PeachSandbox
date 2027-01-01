@@ -1,4 +1,8 @@
-use crate::{block::{self, PlacementMode}, inventory::Inventory, world};
+use crate::{
+    block::{self, PlacementMode},
+    inventory::Inventory,
+    world,
+};
 use glam::{IVec3, Vec3};
 use peach_client::Result;
 use peach_save::SaveStore;
@@ -46,8 +50,10 @@ pub fn decode(data: &[u8]) -> Result<(Snapshot, VoxelWorld)> {
     }
     let snapshot: Snapshot = serde_json::from_slice(&data[12..12 + size])?;
     let feet = Vec3::from_array(snapshot.feet);
-    if !matches!(snapshot.schema.as_str(), "peach.sandbox/1" | "peach.sandbox/2" | "peach.sandbox/3")
-        || !snapshot.inventory.valid()
+    if !matches!(
+        snapshot.schema.as_str(),
+        "peach.sandbox/1" | "peach.sandbox/2" | "peach.sandbox/3"
+    ) || !snapshot.inventory.valid()
         || snapshot.quarter_turns >= 4
         || !feet.is_finite()
         || !snapshot.yaw.is_finite()
@@ -66,7 +72,11 @@ pub fn decode(data: &[u8]) -> Result<(Snapshot, VoxelWorld)> {
         return Err("snapshot exceeds finite world budget".into());
     }
     let world = VoxelWorld::from_bytes(voxels)?;
-    let version = match snapshot.schema.as_str() { "peach.sandbox/1" => 1, "peach.sandbox/2" => 2, _ => 3 };
+    let version = match snapshot.schema.as_str() {
+        "peach.sandbox/1" => 1,
+        "peach.sandbox/2" => 2,
+        _ => 3,
+    };
     for key in world.chunk_keys() {
         for (cell, block) in world.cells_in_chunk(key) {
             if !world::in_bounds(cell) || !block::valid(block, version) {
@@ -90,6 +100,8 @@ pub fn read(root: &Path) -> Result<(Snapshot, VoxelWorld, bool)> {
         return Err("save requires another game version".into());
     }
     let (snapshot, world) = decode(&save.data)?;
-    if snapshot.schema != format!("peach.sandbox/{}", save.version) { return Err("save envelope and game schema disagree".into()); }
+    if snapshot.schema != format!("peach.sandbox/{}", save.version) {
+        return Err("save envelope and game schema disagree".into());
+    }
     Ok((snapshot, world, save.recovered))
 }
