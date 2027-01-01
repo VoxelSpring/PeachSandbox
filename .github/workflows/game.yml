@@ -1,0 +1,91 @@
+name: PeachSandbox
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: always
+  PEACH_SANDBOX_COMMIT: ${{ github.sha }}
+
+jobs:
+  game:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the pinned engine source for fonts and notices
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: VoxelSpring/PeachCore
+          ref: ba7f8f2bf0009785232f2aa8da262b93865ac89b
+          path: engine
+          persist-credentials: false
+      - name: Resolve toolchain
+        run: |
+          "CARGO_BUILD_JOBS=$([Environment]::ProcessorCount)" >> $env:GITHUB_ENV
+          rustup show active-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+      - name: Check Rust format
+        id: formatting
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo fmt --all
+          git diff --binary --exit-code --output "$env:RUNNER_TEMP/rustfmt.patch"
+      - name: Preserve format corrections
+        if: failure() && steps.formatting.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-format-patch
+          path: ${{ runner.temp }}/rustfmt.patch
+          retention-days: 7
+      - name: Clippy
+        if: ${{ !cancelled() }}
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Game behavior and save recovery tests
+        if: ${{ !cancelled() }}
+        run: cargo test --locked
+      - name: Render actual mining, building, inventory and reload
+        if: ${{ !cancelled() }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo build --locked
+          python tools/stage_fonts.py target/debug/fonts
+          ./target/debug/peach-sandbox.exe capture artifacts
+          python tools/check_frames.py
+      - name: Preserve render evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sandbox-verification
+          path: |
+            artifacts/*.png
+            artifacts/*.json
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Build release
+        if: ${{ !cancelled() }}
+        run: cargo build --locked --release --message-format=json-render-diagnostics > "$env:RUNNER_TEMP/build.jsonl"
+      - name: Package Windows game
+        run: python tools/package_windows.py "$env:RUNNER_TEMP/build.jsonl"
+      - name: Launch packaged game and verify exit save and files
+        run: ./tools/smoke_windows.ps1
+      - name: Upload playable game
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: PeachSandbox-windows-x64
+          path: artifacts/windows-x64/
+          if-no-files-found: error
+          retention-days: 14

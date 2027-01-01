@@ -1,0 +1,11 @@
+/target/
+/artifacts/
+/engine/
+/saves/
+*.sav
+*.bak
+*.lock.tmp
+*.pdb
+/.idea/
+/.vscode/
+__pycache__/
