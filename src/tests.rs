@@ -1031,7 +1031,11 @@ fn touch_material_picker_selects_empty_and_full_stacks_without_keyboard_input() 
     let counts = game.inventory.counts;
     let terrain = game.world.to_bytes();
     let mut clock = Clock::default();
-    assert!(game.widgets().iter().any(|widget| widget.id == "held-material"));
+    assert!(
+        game.widgets()
+            .iter()
+            .any(|widget| widget.id == "held-material")
+    );
     game.ui_event(UiEvent::Click("held-material"));
     step(&mut game, &mut clock, 0, &[]);
     assert!(game.bag_open && game.pointer_ui());
@@ -1041,9 +1045,7 @@ fn touch_material_picker_selects_empty_and_full_stacks_without_keyboard_input() 
         assert_eq!(game.inventory.selected, selected);
         assert_eq!(game.inventory.counts, counts);
         assert!(game.widgets().iter().all(|widget| {
-            !widget.text.contains('Q')
-                && !widget.text.contains('R')
-                && !widget.text.contains("Tab")
+            !widget.text.contains('Q') && !widget.text.contains('R') && !widget.text.contains("Tab")
         }));
     }
     game.ui_event(UiEvent::Click("bag"));
@@ -1053,7 +1055,11 @@ fn touch_material_picker_selects_empty_and_full_stacks_without_keyboard_input() 
     assert_eq!(game.inventory.counts, counts);
     assert_eq!(game.world.to_bytes(), terrain);
     assert!(game.drops.is_empty());
-    assert!(game.widgets().iter().any(|widget| widget.id == "held-material"));
+    assert!(
+        game.widgets()
+            .iter()
+            .any(|widget| widget.id == "held-material")
+    );
 }
 
 #[test]

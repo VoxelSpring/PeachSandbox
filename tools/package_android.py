@@ -114,6 +114,17 @@ def verify_apk_libraries(apk):
     return entries
 
 
+def validate_badging(text, version):
+    if f"name='{APPLICATION_ID}'" not in text or "launchable-activity: name='android.app.NativeActivity'" not in text:
+        raise ValueError("Unexpected packaged application identity or entry point")
+    if not all(expected in text for expected in
+               (f"versionCode='{VERSION_CODE}'", f"versionName='{version}'",
+                f"minSdkVersion:'{MIN_SDK}'", f"targetSdkVersion:'{TARGET_SDK}'")):
+        raise ValueError("Unexpected packaged version or Android SDK requirements")
+    if not all(f"'{abi}'" in text for abi in TARGETS):
+        raise ValueError("APK did not advertise both requested ABIs")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cargo_logs", nargs=2, type=Path)
@@ -213,14 +224,7 @@ def main():
         if entry["sha256"] != hashlib.sha256(libraries[abi].read_bytes()).hexdigest():
             raise ValueError(f"Packaged library differs from the checked ELF: {abi}")
     badging = run(tools / "aapt2", "dump", "badging", apk)
-    if f"name='{APPLICATION_ID}'" not in badging or "launchable-activity: name='android.app.NativeActivity'" not in badging:
-        raise ValueError("Unexpected packaged application identity or entry point")
-    if not all(expected in badging for expected in
-               (f"versionCode='{VERSION_CODE}'", f"versionName='{version}'",
-                f"sdkVersion:'{MIN_SDK}'", f"targetSdkVersion:'{TARGET_SDK}'")):
-        raise ValueError("Unexpected packaged version or Android SDK requirements")
-    if not all(f"'{abi}'" in badging for abi in TARGETS):
-        raise ValueError("APK did not advertise both requested ABIs")
+    validate_badging(badging, version)
     (output / "apk-badging.txt").write_text(badging, encoding="utf-8")
     verification = {"commit": build["commit"], "status": "passed", "signature": "verified-development-key",
                     "certificate_sha256": cert_sha256, "zipalign": "passed-16k", "elf": elf_reports,

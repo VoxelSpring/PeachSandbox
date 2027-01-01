@@ -6,7 +6,7 @@ import tempfile
 import unittest
 import zipfile
 
-from package_android import TARGETS, cargo_messages, validate_elf, verify_apk_libraries
+from package_android import TARGETS, cargo_messages, validate_badging, validate_elf, verify_apk_libraries
 
 
 ELF = """Machine: AArch64
@@ -20,6 +20,20 @@ ELF = """Machine: AArch64
 
 
 class AndroidPackagingTests(unittest.TestCase):
+    def test_badging_accepts_aapt2_min_sdk_field_and_rejects_wrong_identity_sdk_or_abi(self):
+        text = ("package: name='org.voxelspring.peachsandbox' versionCode='400' versionName='0.4.0'\n"
+                "minSdkVersion:'26'\ntargetSdkVersion:'36'\n"
+                "launchable-activity: name='android.app.NativeActivity' label='' icon=''\n"
+                "native-code: 'arm64-v8a' 'x86_64'\n")
+        validate_badging(text, "0.4.0")
+        for source, replacement in [("peachsandbox", "unrelated"), ("NativeActivity", "Activity"),
+                                    ("minSdkVersion:'26'", "minSdkVersion:'25'"),
+                                    ("targetSdkVersion:'36'", "targetSdkVersion:'35'"),
+                                    ("versionCode='400'", "versionCode='399'"),
+                                    ("'x86_64'", "'x86'")]:
+            with self.subTest(source=source), self.assertRaises(ValueError):
+                validate_badging(text.replace(source, replacement), "0.4.0")
+
     def test_elf_rejects_wrong_abi_missing_entry_and_small_pages(self):
         self.assertEqual(validate_elf(ELF, "AArch64")["load_alignments"], [16384, 16384])
         failures = [
