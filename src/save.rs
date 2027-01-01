@@ -33,34 +33,56 @@ pub fn encode(snapshot: &Snapshot, world: &VoxelWorld) -> Result<Vec<u8>> {
 }
 
 pub fn decode(data: &[u8]) -> Result<(Snapshot, VoxelWorld)> {
-    if data.len() < 12 || !data.starts_with(MAGIC) { return Err("unknown sandbox snapshot".into()); }
+    if data.len() < 12 || !data.starts_with(MAGIC) {
+        return Err("unknown sandbox snapshot".into());
+    }
     let size = u32::from_le_bytes(data[8..12].try_into()?) as usize;
-    if size > 64 * 1024 || size > data.len() - 12 { return Err("invalid snapshot metadata length".into()); }
+    if size > 64 * 1024 || size > data.len() - 12 {
+        return Err("invalid snapshot metadata length".into());
+    }
     let snapshot: Snapshot = serde_json::from_slice(&data[12..12 + size])?;
     let feet = Vec3::from_array(snapshot.feet);
-    if snapshot.schema != "peach.sandbox/1" || !snapshot.inventory.valid()
-        || !feet.is_finite() || !snapshot.yaw.is_finite() || !snapshot.pitch.is_finite()
-        || feet.x < 0.32 || feet.x > world::SIZE as f32 - 0.32
-        || feet.z < 0.32 || feet.z > world::SIZE as f32 - 0.32
-        || !(0.0..=35.).contains(&feet.y) || snapshot.pitch.abs() > 1.55
-    { return Err("invalid player or inventory snapshot".into()); }
+    if snapshot.schema != "peach.sandbox/1"
+        || !snapshot.inventory.valid()
+        || !feet.is_finite()
+        || !snapshot.yaw.is_finite()
+        || !snapshot.pitch.is_finite()
+        || feet.x < 0.32
+        || feet.x > world::SIZE as f32 - 0.32
+        || feet.z < 0.32
+        || feet.z > world::SIZE as f32 - 0.32
+        || !(0.0..=35.).contains(&feet.y)
+        || snapshot.pitch.abs() > 1.55
+    {
+        return Err("invalid player or inventory snapshot".into());
+    }
     let voxels = &data[12 + size..];
-    if voxels.len() > 300_000 { return Err("snapshot exceeds finite world budget".into()); }
+    if voxels.len() > 300_000 {
+        return Err("snapshot exceeds finite world budget".into());
+    }
     let world = VoxelWorld::from_bytes(voxels)?;
     for key in world.chunk_keys() {
         for (cell, block) in world.cells_in_chunk(key) {
-            if !world::in_bounds(cell) || !(1..=5).contains(&block) { return Err("invalid saved world cell".into()); }
+            if !world::in_bounds(cell) || !(1..=5).contains(&block) {
+                return Err("invalid saved world cell".into());
+            }
         }
     }
-    for x in 0..world::SIZE { for z in 0..world::SIZE {
-        if world.get(IVec3::new(x, 0, z)) != 1 { return Err("saved world is missing bedrock".into()); }
-    } }
+    for x in 0..world::SIZE {
+        for z in 0..world::SIZE {
+            if world.get(IVec3::new(x, 0, z)) != 1 {
+                return Err("saved world is missing bedrock".into());
+            }
+        }
+    }
     Ok((snapshot, world))
 }
 
 pub fn read(root: &Path) -> Result<(Snapshot, VoxelWorld, bool)> {
     let save = SaveStore::new(root).load("world")?;
-    if save.version != VERSION { return Err("save requires another game version".into()); }
+    if save.version != VERSION {
+        return Err("save requires another game version".into());
+    }
     let (snapshot, world) = decode(&save.data)?;
     Ok((snapshot, world, save.recovered))
 }

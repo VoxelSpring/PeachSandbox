@@ -33,3 +33,8 @@ foreach ($entry in Get-Content -LiteralPath (Join-Path $package 'SHA256SUMS.txt'
     if ((Get-FileHash -LiteralPath (Join-Path $package $file) -Algorithm SHA256).Hash -ne $expected) { throw "Checksum mismatch: $file" }
 }
 @{ commit = $env:GITHUB_SHA; first_frame = $presented; exit_save = 'passed'; signature = $signature.Status.ToString(); checksums = 'passed' } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $package 'smoke-result.json') -Encoding utf8
+$sums = Get-ChildItem -LiteralPath $package -File -Recurse | Where-Object Name -ne 'SHA256SUMS.txt' | Sort-Object FullName | ForEach-Object {
+    $relative = [IO.Path]::GetRelativePath($package, $_.FullName).Replace('\', '/')
+    "{0}  {1}" -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $relative
+}
+$sums | Set-Content -LiteralPath (Join-Path $package 'SHA256SUMS.txt') -Encoding ascii
