@@ -40,7 +40,7 @@ jobs:
           persist-credentials: false
       - name: Resolve the pinned Android and Rust toolchains
         run: |
-          sdkmanager "platforms;android-$ANDROID_API" "build-tools;$ANDROID_BUILD_TOOLS" "ndk;$ANDROID_NDK_VERSION"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-$ANDROID_API" "build-tools;$ANDROID_BUILD_TOOLS" "ndk;$ANDROID_NDK_VERSION"
           rustup show active-toolchain
           rustup target add aarch64-linux-android x86_64-linux-android
           rustup component add rust-docs
