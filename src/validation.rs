@@ -18,6 +18,7 @@ fn take_sized(
     size: [u32; 2],
 ) -> Result<Value> {
     let mut hud = Hud::default();
+    hud.touch = game.touch_ui;
     hud.first_person = true;
     hud.pointer_ui = game.pointer_ui();
     hud.overlay = game.overlay();
@@ -28,7 +29,7 @@ fn take_sized(
         serde_json::from_str(&hud.layout_with_widgets_json(size[0], size[1], game.widgets()))?;
     let stats = gpu.stats();
     let info = json!({"name":name,"commit":revision(),"layout":layout,"inventory":game.inventory,
-        "image_size":size,"bag_open":game.bag_open,"pointer_ui":game.pointer_ui(),
+        "image_size":size,"bag_open":game.bag_open,"pointer_ui":game.pointer_ui(),"touch_ui":game.touch_ui,
         "widget_ids":game.widgets().iter().map(|widget| widget.id).collect::<Vec<_>>(),
         "part_uploads":stats.part_uploads,"part_buffer_allocations":stats.part_buffer_allocations,
         "part_buffer_reuses":stats.part_buffer_reuses,"part_draws":stats.part_draws,
@@ -174,13 +175,15 @@ pub fn capture(dir: &Path) -> Result<()> {
     frames.push(take(dir, "grass-reloaded", &loaded, &mut rebuilt)?);
     frames.extend(mining_capture(dir)?);
     frames.extend(inventory_capture(dir)?);
+    frames.extend(touch_capture(dir)?);
     fs::write(
         dir.join("capture.json"),
         serde_json::to_vec_pretty(&json!({
             "commit":revision(),"adapter":gpu.adapter_name(),"frames":frames.len(),
             "mode":"offscreen-synchronous-readback","display_fps_measured":false,
             "motion_sequence":{"prefix":"motion-","frames":24,"interval_ticks":3,"simulation_hz":60},
-            "inventory_sequence":{"frames":13,"resolutions":[[1280,720],[960,540],[800,600]]}
+            "inventory_sequence":{"frames":13,"resolutions":[[1280,720],[960,540],[800,600]]},
+            "touch_inventory_sequence":{"frames":10,"resolutions":[[1280,720],[800,600]]}
         }))?,
     )?;
     Ok(())
@@ -278,6 +281,75 @@ fn inventory_capture(dir: &Path) -> Result<Vec<Value>> {
     )?);
     assert_eq!(game.world.to_bytes(), terrain);
     assert!(game.drops.is_empty());
+    Ok(frames)
+}
+
+fn touch_capture(dir: &Path) -> Result<Vec<Value>> {
+    let mut frames = Vec::new();
+    for (suffix, size) in [("wide", [1280, 720]), ("narrow", [800, 600])] {
+        let mut game = Sandbox::new(world::DEFAULT_SEED)?;
+        game.touch_ui = true;
+        let mut sim = Simulation::default();
+        sim.wait(&mut game, 120);
+        let counts = [0, CAPACITY, 1, 42, 0];
+        game.inventory.counts = counts;
+        game.inventory.selected = 3;
+        game.refresh_ui();
+        let terrain = game.world.to_bytes();
+        let mut gpu = Offscreen::new(&game, size[0], size[1])?;
+        frames.push(take_sized(
+            dir,
+            &format!("touch-world-{suffix}"),
+            &game,
+            &mut gpu,
+            size,
+        )?);
+        game.ui_event(UiEvent::Click("held-material"));
+        sim.step(&mut game, &[]);
+        assert!(game.bag_open && game.pointer_ui());
+        frames.push(take_sized(
+            dir,
+            &format!("touch-bag-{suffix}"),
+            &game,
+            &mut gpu,
+            size,
+        )?);
+        game.ui_event(UiEvent::Click("bag-leaves"));
+        sim.step(&mut game, &[]);
+        assert_eq!(game.inventory.selected, 4);
+        assert_eq!(game.inventory.counts[4], 0);
+        frames.push(take_sized(
+            dir,
+            &format!("touch-empty-{suffix}"),
+            &game,
+            &mut gpu,
+            size,
+        )?);
+        game.ui_event(UiEvent::Click("bag-soil"));
+        sim.step(&mut game, &[]);
+        assert_eq!(game.inventory.selected, 1);
+        assert_eq!(game.inventory.counts[1], CAPACITY);
+        frames.push(take_sized(
+            dir,
+            &format!("touch-full-{suffix}"),
+            &game,
+            &mut gpu,
+            size,
+        )?);
+        game.ui_event(UiEvent::Click("bag"));
+        sim.step(&mut game, &[]);
+        assert!(!game.bag_open && !game.pointer_ui());
+        frames.push(take_sized(
+            dir,
+            &format!("touch-returned-{suffix}"),
+            &game,
+            &mut gpu,
+            size,
+        )?);
+        assert_eq!(game.inventory.counts, counts);
+        assert_eq!(game.world.to_bytes(), terrain);
+        assert!(game.drops.is_empty());
+    }
     Ok(frames)
 }
 

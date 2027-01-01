@@ -1,6 +1,7 @@
 """Check the real rendered game and emit inspectable PNG evidence using only stdlib."""
 import json
 import os
+import re
 from pathlib import Path
 from struct import pack
 from zlib import compress, crc32
@@ -39,23 +40,33 @@ def inventory_frames():
             "inventory-narrow-bag", "inventory-narrow-hotbar")
 
 
+def touch_frames():
+    return tuple(f"touch-{state}-{suffix}" for suffix in ("wide", "narrow")
+                 for state in ("world", "bag", "empty", "full", "returned"))
+
+
 def check_inventory():
     slots = ("stone", "soil", "grass", "wood", "leaves")
     labels = ("青石", "泥土", "草块", "木材", "树叶")
-    for name in inventory_frames():
+    for name in inventory_frames() + touch_frames():
         frame = report(name)
         bag = frame["bag_open"]
+        touch = frame["touch_ui"]
+        assert frame["layout"]["touch"] == touch, (name, "host and game touch mode disagree")
         assert frame["pointer_ui"] == bag, (name, "bag cursor ownership")
         controls = frame["layout"]["controls"]
         by_id = {c["id"]: c for c in controls}
         assert len(by_id) == len(controls), (name, "duplicate painted control ID")
         assert len(frame["widget_ids"]) == len(set(frame["widget_ids"])), (name, "duplicate source widget ID")
-        cards = [by_id["ui/" + ("bag-" if bag else "") + slot] for slot in slots]
+        materials = [(i, "ui/" + ("bag-" if bag else "") + slot) for i, slot in enumerate(slots)]
+        if touch and not bag:
+            materials = [(frame["inventory"]["selected"], "ui/held-material")]
+        cards = [by_id[ident] for _, ident in materials]
         assert sum(c["selected"] for c in controls) == 1, (name, "ambiguous selection")
-        assert len([c for c in controls if c["icon"] == "cube"]) == 5, (name, "missing material icons")
-        assert len({c["focus_index"] for c in cards}) == 5
+        assert len([c for c in controls if c["icon"] == "cube"]) == len(cards), (name, "missing material icons")
+        assert len({c["focus_index"] for c in cards}) == len(cards)
         logical_width, logical_height = frame["layout"]["logical"]
-        for i, card in enumerate(cards):
+        for (i, _), card in zip(materials, cards):
             assert card["interactive"] and card["focus_index"] is not None, (name, slots[i], "unreachable material")
             assert card["icon"] == "cube" and labels[i] in card["label"]
             assert str(frame["inventory"]["counts"][i]) in card["detail"], (name, slots[i], "quantity missing")
@@ -71,6 +82,25 @@ def check_inventory():
                 ox, oy, ow, oh = other["bounds"]
                 overlap = min(x + w, ox + ow) - max(x, ox) > 0.01 and min(y + h, oy + oh) - max(y, oy) > 0.01
                 assert not overlap, (name, control["id"], other["id"], "visible widgets overlap")
+        if touch:
+            world_controls = {"stick", "primary", "secondary", "jump", "reload", "switch"}
+            assert "menu" in by_id and by_id["menu"]["interactive"]
+            if bag:
+                assert not world_controls.intersection(by_id), (name, "bag retained world touch controls")
+                assert by_id["ui/bag"]["interactive"], (name, "no touch return action")
+            else:
+                assert world_controls <= set(by_id), (name, "missing world touch controls")
+                assert not any("ui/" + slot in by_id for slot in slots), (name, "desktop hotbar on touch screen")
+            system = [control for control in controls if control["interactive"] and not control["id"].startswith("ui/")]
+            for control in widgets:
+                x, y, w, h = control["bounds"]
+                for other in system:
+                    ox, oy, ow, oh = other["bounds"]
+                    overlap = min(x + w, ox + ow) - max(x, ox) > 0.01 and min(y + h, oy + oh) - max(y, oy) > 0.01
+                    assert not overlap, (name, control["id"], other["id"], "game UI covers a touch control")
+            for control in controls:
+                text = control["label"] + " " + (control["detail"] or "")
+                assert not re.search(r"\b(?:Q|R|F|F1|F2|Tab|Enter|WASD|Esc|Shift)\b", text), (name, control["id"], "keyboard-only hint on touch screen")
         if bag:
             assert {"ui/inventory", "ui/inventory-detail", "ui/inventory-help"} <= set(by_id)
             assert not any("ui/" + slot in by_id for slot in slots), (name, "duplicate hotbar while bag is open")
@@ -104,6 +134,12 @@ def check_inventory():
         width = frame["image_size"][0]
         return b"".join(pixels[(y * width + x0) * 4:(y * width + x1) * 4] for y in range(y0, y1))
     assert hotbar_pixels("inventory-returned") == hotbar_pixels("inventory-selection-reloaded"), "reload changed the selected hotbar"
+    for suffix, size in (("wide", [1280, 720]), ("narrow", [800, 600])):
+        sequence = [report(f"touch-{state}-{suffix}") for state in ("world", "bag", "empty", "full", "returned")]
+        assert all(frame["touch_ui"] and frame["image_size"] == size for frame in sequence)
+        assert all(frame["inventory"]["counts"] == [0, 999, 1, 42, 0] for frame in sequence), "touch picker changed item quantities"
+        assert [frame["inventory"]["selected"] for frame in sequence] == [3, 3, 4, 1, 1]
+        assert [frame["bag_open"] for frame in sequence] == [False, True, True, True, False]
 
 
 def main():
@@ -115,6 +151,7 @@ def main():
         names += ("mining-idle", "mining-start", "mining-mid", "mining-late", "mining-broken", "mining-held", "mining-debris", "mining-settled", "mining-cancelled", "placement-push", "drop-rotated", "drop-reloaded", "drop-picked", "drop-picked-repeat", "drop-full", "drop-full-picked")
         names += tuple(f"motion-{i:03}" for i in range(24))
         names += inventory_frames()
+        names += touch_frames()
         for name in names:
             frame = report(name)
             assert frame["commit"] == result["commit"]
@@ -197,6 +234,9 @@ def main():
         result.update(inventory_icons=5, inventory_selection_visible=True, empty_material_selectable=True,
                       inventory_counts_preserved=True, inventory_selection_survives_reload=True,
                       inventory_resolutions=[[1280,720],[960,540],[800,600]], inventory_frames=len(inventory_frames()))
+        result.update(touch_inventory_frames=len(touch_frames()), touch_inventory_resolutions=[[1280,720],[800,600]],
+                      touch_controls_unobstructed=True, touch_picker_without_keyboard=True,
+                      bag_hides_world_touch_controls=True)
         result.update(status="passed", frames=len(names), grass_orientations=24, generic_orientation_preserved=True, mining_changes_depth=True, building_restores_depth=True,
                       inventory_conserved=True, reload_matches_world_pixels=True, wood_axes=3,
                       wood_orientation_preserved=True, texture_rotation_keeps_geometry=True)

@@ -13,6 +13,7 @@ pub(crate) const BAG_IDS: [&str; KINDS] = [
     "bag-wood",
     "bag-leaves",
 ];
+pub(crate) const HELD_ID: &str = "held-material";
 
 const USES: [&str; KINDS] = [
     "铺设小路，搭建石墙与营地基础",
@@ -53,7 +54,25 @@ pub(crate) fn hotbar(widgets: &mut Vec<Widget>, inventory: &Inventory) {
     }
 }
 
-pub(crate) fn backpack(widgets: &mut Vec<Widget>, inventory: &Inventory, mined: u64, placed: u64) {
+pub(crate) fn touch_hotbar(widgets: &mut Vec<Widget>, inventory: &Inventory) {
+    let selected = inventory.selected;
+    widgets.push(
+        Widget::button(HELD_ID, NAMES[selected])
+            .icon(icon(selected))
+            .detail(format!("{} · 选材", inventory.counts[selected]))
+            .selected(true)
+            .muted(inventory.counts[selected] == 0)
+            .place([0.5, 1.], [0., -12.], [160., 56.]),
+    );
+}
+
+pub(crate) fn backpack(
+    widgets: &mut Vec<Widget>,
+    inventory: &Inventory,
+    mined: u64,
+    placed: u64,
+    touch: bool,
+) {
     let total: u32 = inventory.counts.iter().map(|count| u32::from(*count)).sum();
     let kinds = inventory.counts.iter().filter(|count| **count != 0).count();
     widgets.push(
@@ -99,10 +118,14 @@ pub(crate) fn backpack(widgets: &mut Vec<Widget>, inventory: &Inventory, mined: 
         [224., 48.],
     ));
     widgets.push(
-        Widget::label("inventory-help", "点击材料切换\nQ 轮换 · R 返回").place(
-            [0.5, 0.],
-            [68., 292.],
-            [136., 48.],
-        ),
+        Widget::label(
+            "inventory-help",
+            if touch {
+                "轻触材料切换\n点右上方返回"
+            } else {
+                "点击材料切换\nQ 轮换 · R 返回"
+            },
+        )
+        .place([0.5, 0.], [68., 292.], [136., 48.]),
     );
 }

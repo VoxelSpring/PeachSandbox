@@ -1076,6 +1076,7 @@ dependencies = [
  "peach-voxel",
  "serde",
  "serde_json",
+ "winit",
 ]
 
 [[package]]

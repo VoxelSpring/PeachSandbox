@@ -1,0 +1,72 @@
+name: PeachSandbox Android
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: always
+  PEACH_SANDBOX_COMMIT: ${{ github.sha }}
+  ANDROID_API: '36'
+  ANDROID_BUILD_TOOLS: '36.0.0'
+  ANDROID_NDK_VERSION: '29.0.14206865'
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the pinned engine revision
+        id: engine
+        run: |
+          python -c 'import tomllib; print("revision=" + tomllib.load(open("Cargo.toml", "rb"))["dependencies"]["peach-client"]["rev"])' >> "$GITHUB_OUTPUT"
+      - name: Read the matching engine notices and font licenses
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: VoxelSpring/PeachCore
+          ref: ${{ steps.engine.outputs.revision }}
+          path: engine
+          persist-credentials: false
+      - name: Resolve the pinned Android and Rust toolchains
+        run: |
+          sdkmanager "platforms;android-$ANDROID_API" "build-tools;$ANDROID_BUILD_TOOLS" "ndk;$ANDROID_NDK_VERSION"
+          rustup show active-toolchain
+          rustup target add aarch64-linux-android x86_64-linux-android
+          rustup component add rust-docs
+          echo "CARGO_BUILD_JOBS=$(nproc)" >> "$GITHUB_ENV"
+          ndk="$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION"
+          echo "ANDROID_NDK_ROOT=$ndk" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER=$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android26-clang" >> "$GITHUB_ENV"
+          echo 'CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384' >> "$GITHUB_ENV"
+          echo 'CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384' >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: android-universal-ndk29
+          cache-on-failure: true
+      - name: Check packaging validation
+        run: python -m unittest discover -s tools -p test_package_android.py
+      - name: Build ARM64 release library
+        run: cargo build --locked --release --lib --target aarch64-linux-android --message-format=json-render-diagnostics > "$RUNNER_TEMP/android-arm64-build.jsonl"
+      - name: Build x86-64 release library
+        run: cargo build --locked --release --lib --target x86_64-linux-android --message-format=json-render-diagnostics > "$RUNNER_TEMP/android-x64-build.jsonl"
+      - name: Package, align, sign and verify the universal APK
+        run: python tools/package_android.py "$RUNNER_TEMP/android-arm64-build.jsonl" "$RUNNER_TEMP/android-x64-build.jsonl"
+      - name: Upload signed APK and verification evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: PeachSandbox-android-universal
+          path: artifacts/android/
+          if-no-files-found: error
+          retention-days: 14

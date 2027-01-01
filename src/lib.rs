@@ -1,4 +1,7 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
+
+#[cfg(target_os = "android")]
+mod android;
 
 pub mod block;
 pub mod drops;

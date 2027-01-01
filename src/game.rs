@@ -29,6 +29,8 @@ pub struct Sandbox {
     pub placed: u64,
     pub ticks: u64,
     pub bag_open: bool,
+    /// Presentation/input affordances only; never part of the world snapshot.
+    pub touch_ui: bool,
     pub message: String,
     pub placement_mode: PlacementMode,
     pub quarter_turns: u8,
@@ -55,6 +57,7 @@ struct UiState {
     message: String,
     inventory: Inventory,
     bag: bool,
+    touch: bool,
     dirty: bool,
     mode: PlacementMode,
     turns: u8,
@@ -88,6 +91,7 @@ impl Sandbox {
             placed: 0,
             ticks: 0,
             bag_open: false,
+            touch_ui: cfg!(target_os = "android"),
             message: "欢迎来到桃野 · 试着搭建营地".into(),
             chunks: BTreeMap::new(),
             parts: Vec::new(),
@@ -425,6 +429,7 @@ impl Sandbox {
             state.message == self.message
                 && state.inventory == self.inventory
                 && state.bag == self.bag_open
+                && state.touch == self.touch_ui
                 && state.dirty == self.dirty
                 && state.mode == self.placement_mode
                 && state.turns == self.quarter_turns
@@ -439,6 +444,7 @@ impl Sandbox {
             message: self.message.clone(),
             inventory: self.inventory.clone(),
             bag: self.bag_open,
+            touch: self.touch_ui,
             dirty: self.dirty,
             mode: self.placement_mode,
             turns: self.quarter_turns,
@@ -491,27 +497,44 @@ impl Sandbox {
                     let name = NAMES[block::item(id) as usize - 1];
                     if self.inventory.block() == 4 {
                         format!(
-                            "选中：{name}\n木材将{}",
+                            "对准：{name}\n木材将{}",
                             block::axis_label(self.placement_mode.axis(normal))
                         )
                     } else {
                         format!(
-                            "选中：{name}\n放置：{} · 旋转 {}°",
+                            "对准：{name}\n放置：{} · 旋转 {}°",
                             self.placement_mode.label(),
                             self.quarter_turns as u16 * 90
                         )
                     }
                 },
             );
-            self.widgets.push(Widget::label("target", hint).place(
-                [0., 0.],
-                [16., 124.],
-                [280., 48.],
-            ));
+            if !self.touch_ui {
+                self.widgets.push(Widget::label("target", hint).place(
+                    [0., 0.],
+                    [16., 124.],
+                    [280., 48.],
+                ));
+            }
             self.widgets.push(
-                Widget::button("axis", self.placement_mode.label())
-                    .shortcut("F1")
-                    .place([1., 0.], [-16., 124.], [168., 48.]),
+                Widget::button(
+                    "axis",
+                    if self.touch_ui {
+                        format!("方向 · {}", self.placement_mode.label())
+                    } else {
+                        self.placement_mode.label().to_owned()
+                    },
+                )
+                .shortcut("F1")
+                .place(
+                    if self.touch_ui { [0., 0.] } else { [1., 0.] },
+                    if self.touch_ui {
+                        [16., 124.]
+                    } else {
+                        [-16., 124.]
+                    },
+                    [168., 48.],
+                ),
             );
             if self.inventory.block() != 4 {
                 self.widgets.push(
@@ -520,7 +543,15 @@ impl Sandbox {
                         format!("旋转 {}°", self.quarter_turns as u16 * 90),
                     )
                     .shortcut("F2")
-                    .place([1., 0.], [-16., 180.], [168., 48.]),
+                    .place(
+                        [1., 0.],
+                        if self.touch_ui {
+                            [-16., 124.]
+                        } else {
+                            [-16., 180.]
+                        },
+                        [168., 48.],
+                    ),
                 );
             }
         }
@@ -536,7 +567,15 @@ impl Sandbox {
             );
         }
         if self.bag_open {
-            inventory_ui::backpack(&mut self.widgets, &self.inventory, self.mined, self.placed);
+            inventory_ui::backpack(
+                &mut self.widgets,
+                &self.inventory,
+                self.mined,
+                self.placed,
+                self.touch_ui,
+            );
+        } else if self.touch_ui {
+            inventory_ui::touch_hotbar(&mut self.widgets, &self.inventory);
         } else {
             inventory_ui::hotbar(&mut self.widgets, &self.inventory);
         }
@@ -647,7 +686,11 @@ impl Game for Sandbox {
             } else {
                 "桃野 · 采集与建造"
             },
-            touch_objective: Some("桃野 · 单机沙盒"),
+            touch_objective: Some(if self.bag_open {
+                "桃野 · 背包"
+            } else {
+                "桃野 · 单机沙盒"
+            }),
             action_labels: &[
                 (Button::Primary, "采集"),
                 (Button::Secondary, "放置"),
@@ -665,6 +708,9 @@ impl Game for Sandbox {
     fn pointer_ui(&self) -> bool {
         self.bag_open
     }
+    fn suspend(&mut self) {
+        self.request_save();
+    }
     fn tick(&mut self, step: Tick<'_>) {
         self.ticks = self.ticks.saturating_add(1);
         self.feedback.advance();
@@ -672,7 +718,10 @@ impl Game for Sandbox {
         let input = step.input;
         let pending = std::mem::take(&mut self.pending);
         let mut save = input.pressed(Button::Interact);
-        if input.pressed(Button::Reload) || pending.contains(&"bag") {
+        if input.pressed(Button::Reload)
+            || pending.contains(&"bag")
+            || pending.contains(&inventory_ui::HELD_ID)
+        {
             self.bag_open = !self.bag_open;
             self.place_cooldown = 0;
             self.mining = None;

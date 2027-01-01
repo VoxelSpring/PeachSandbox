@@ -1023,6 +1023,98 @@ fn inventory_selection_survives_returning_to_the_hotbar_and_disk_reload() {
 }
 
 #[test]
+fn touch_material_picker_selects_empty_and_full_stacks_without_keyboard_input() {
+    let mut game = Sandbox::new(42).unwrap();
+    game.touch_ui = true;
+    game.inventory.counts = [0, CAPACITY, 1, 42, 0];
+    game.refresh_ui();
+    let counts = game.inventory.counts;
+    let terrain = game.world.to_bytes();
+    let mut clock = Clock::default();
+    assert!(game.widgets().iter().any(|widget| widget.id == "held-material"));
+    game.ui_event(UiEvent::Click("held-material"));
+    step(&mut game, &mut clock, 0, &[]);
+    assert!(game.bag_open && game.pointer_ui());
+    for (tick, id, selected) in [(1, "bag-leaves", 4), (2, "bag-soil", 1)] {
+        game.ui_event(UiEvent::Click(id));
+        step(&mut game, &mut clock, tick, &[]);
+        assert_eq!(game.inventory.selected, selected);
+        assert_eq!(game.inventory.counts, counts);
+        assert!(game.widgets().iter().all(|widget| {
+            !widget.text.contains('Q')
+                && !widget.text.contains('R')
+                && !widget.text.contains("Tab")
+        }));
+    }
+    game.ui_event(UiEvent::Click("bag"));
+    step(&mut game, &mut clock, 3, &[]);
+    assert!(!game.bag_open && !game.pointer_ui());
+    assert_eq!(game.inventory.selected, 1);
+    assert_eq!(game.inventory.counts, counts);
+    assert_eq!(game.world.to_bytes(), terrain);
+    assert!(game.drops.is_empty());
+    assert!(game.widgets().iter().any(|widget| widget.id == "held-material"));
+}
+
+#[test]
+fn background_suspend_saves_pending_world_inventory_and_drops_before_drop() {
+    let root = root("suspend");
+    let mut game = Sandbox::open(root.clone(), 42).unwrap();
+    game.touch_ui = true;
+    let cell = game.target(false).unwrap();
+    assert!(game.edit(cell, false));
+    assert_eq!(game.drops.len(), 1);
+    game.inventory.selected = 4;
+    game.inventory.counts[1] = CAPACITY;
+    let expected = game.snapshot();
+    let terrain = game.world.to_bytes();
+    assert_ne!(save::read(&root).unwrap().0, expected);
+    Game::suspend(&mut game);
+    let loaded = Sandbox::open(root.clone(), 99).unwrap();
+    assert_eq!(loaded.snapshot(), expected);
+    assert_eq!(loaded.world.to_bytes(), terrain);
+    assert_eq!(loaded.world.get(cell), 0);
+    assert_eq!(loaded.drops, game.drops);
+    assert!(game.message.contains("已保存"));
+    drop(loaded);
+    drop(game);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn background_save_failure_keeps_pending_state_and_can_retry() {
+    let root = root("suspend-failure");
+    let mut game = Sandbox::open(root.clone(), 42).unwrap();
+    let cell = game.target(false).unwrap();
+    assert!(game.edit(cell, false));
+    let expected = game.snapshot();
+    let terrain = game.world.to_bytes();
+    std::fs::remove_dir_all(&root).unwrap();
+    std::fs::write(&root, b"blocked test save directory").unwrap();
+    Game::suspend(&mut game);
+    assert!(game.message.contains("保存失败"));
+    assert_eq!(game.snapshot(), expected);
+    assert_eq!(game.world.to_bytes(), terrain);
+    game.refresh_ui();
+    assert!(
+        game.widgets()
+            .iter()
+            .find(|widget| widget.id == "save")
+            .unwrap()
+            .text
+            .contains('*')
+    );
+    std::fs::remove_file(&root).unwrap();
+    Game::suspend(&mut game);
+    assert!(game.message.contains("已保存"));
+    let (loaded, world, _) = save::read(&root).unwrap();
+    assert_eq!(loaded, expected);
+    assert_eq!(world.to_bytes(), terrain);
+    drop(game);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn actual_hold_can_break_with_full_inventory_but_never_loses_the_drop() {
     let mut game = Sandbox::new(42).unwrap();
     let cell = IVec3::new(32, 6, 29);
