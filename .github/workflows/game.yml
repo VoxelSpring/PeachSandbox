@@ -28,7 +28,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: VoxelSpring/PeachCore
-          ref: cb71ba19d48cb1c9fc4ac9bd5c43a8e8d8a3a73f
+          ref: 32c988cc033dbac21bbe5f6f8980f7acee70550a
           path: engine
           persist-credentials: false
       - name: Resolve toolchain
