@@ -36,8 +36,15 @@ fn step(game: &mut Sandbox, clock: &mut Clock, number: u64, actions: &[Action]) 
 // Transaction fixtures collect mature items without consuming gameplay time.
 // The walking test below separately exercises real input, delay and proximity.
 fn collect_fixture_drop(game: &mut Sandbox, cell: IVec3) {
-    let center = game.drops.iter().find(|drop| drop.center().distance(cell.as_vec3() + Vec3::splat(0.5)) < 1.).unwrap().center();
-    for drop in &mut game.drops { drop.age = crate::drops::PICKUP_DELAY; }
+    let center = game
+        .drops
+        .iter()
+        .find(|drop| drop.center().distance(cell.as_vec3() + Vec3::splat(0.5)) < 1.)
+        .unwrap()
+        .center();
+    for drop in &mut game.drops {
+        drop.age = crate::drops::PICKUP_DELAY;
+    }
     let feet = game.player.feet;
     game.player.feet = center - Vec3::Y * 0.4;
     let picked = game.pickup_nearby();
@@ -82,7 +89,10 @@ fn inventory_limits_and_rejected_edits_preserve_all_materials() {
     let mut inventory = Inventory::default();
     assert!(!inventory.add(0) && !inventory.add(6));
     assert!(inventory.valid());
-    assert!(game.edit(cell, false), "a full inventory must leave a world drop");
+    assert!(
+        game.edit(cell, false),
+        "a full inventory must leave a world drop"
+    );
     assert_eq!(game.inventory.counts[block as usize - 1], CAPACITY);
     assert_eq!(game.drops.len(), 1);
     assert_eq!(game.drops[0].item, crate::block::item(block));
@@ -96,10 +106,21 @@ fn real_input_mines_and_replaces_one_block_with_conserved_inventory() {
     let block = game.world.get(cell);
     let before = game.inventory.counts[block as usize - 1];
     let duration = crate::mining::duration(block) as u64;
-    step(&mut game, &mut clock, 0, &[Action::Key(Button::Primary, true)]);
-    assert_eq!(game.world.get(cell), block, "a click must not instantly mine");
+    step(
+        &mut game,
+        &mut clock,
+        0,
+        &[Action::Key(Button::Primary, true)],
+    );
+    assert_eq!(
+        game.world.get(cell),
+        block,
+        "a click must not instantly mine"
+    );
     assert_eq!(game.inventory.counts[block as usize - 1], before);
-    for n in 1..duration { step(&mut game, &mut clock, n, &[]); }
+    for n in 1..duration {
+        step(&mut game, &mut clock, n, &[]);
+    }
     assert_eq!(game.world.get(cell), 0);
     assert_eq!(game.inventory.counts[block as usize - 1], before);
     assert_eq!(game.drops.len(), 1);
@@ -359,29 +380,62 @@ fn first_version_save_without_orientation_loads_without_world_or_inventory_loss(
 fn continuous_mining_restarts_each_block_and_bag_requires_releasing_the_mouse() {
     let mut game = Sandbox::new(42).unwrap();
     game.inventory.selected = 0;
-    for z in 27..=30 { assert!(game.edit_on_face(IVec3::new(32, 7, z), true, IVec3::Y)); }
+    for z in 27..=30 {
+        assert!(game.edit_on_face(IVec3::new(32, 7, z), true, IVec3::Y));
+    }
     game.camera.pitch = 0.;
     game.refresh_ui();
     assert_eq!(game.dynamic().len(), 12);
     let mut clock = Clock::default();
-    step(&mut game, &mut clock, 0, &[Action::Key(Button::Primary, true)]);
+    step(
+        &mut game,
+        &mut clock,
+        0,
+        &[Action::Key(Button::Primary, true)],
+    );
     assert_eq!(game.mined, 0);
-    for n in 1..108 { step(&mut game, &mut clock, n, &[]); }
+    for n in 1..108 {
+        step(&mut game, &mut clock, n, &[]);
+    }
     assert_eq!(game.mined, 1);
-    for n in 108..128 { step(&mut game, &mut clock, n, &[]); }
+    for n in 108..128 {
+        step(&mut game, &mut clock, n, &[]);
+    }
     assert_eq!(game.mined, 1, "the next block needs its own full duration");
     game.ui_event(UiEvent::Click("bag"));
     step(&mut game, &mut clock, 128, &[]);
     assert!(game.mining().is_none());
     assert!(game.dynamic().is_empty());
-    assert!(game.models().iter().filter(|model| matches!(model.key, "feedback/hand" | "feedback/cracks" | "feedback/debris")).all(|model| !model.visible));
+    assert!(
+        game.models()
+            .iter()
+            .filter(|model| matches!(
+                model.key,
+                "feedback/hand" | "feedback/cracks" | "feedback/debris"
+            ))
+            .all(|model| !model.visible)
+    );
     game.ui_event(UiEvent::Click("bag"));
     step(&mut game, &mut clock, 129, &[]);
-    for n in 130..160 { step(&mut game, &mut clock, n, &[]); }
+    for n in 130..160 {
+        step(&mut game, &mut clock, n, &[]);
+    }
     assert_eq!(game.mined, 1);
-    step(&mut game, &mut clock, 160, &[Action::Key(Button::Primary, false)]);
-    step(&mut game, &mut clock, 161, &[Action::Key(Button::Primary, true)]);
-    for n in 162..268 { step(&mut game, &mut clock, n, &[]); }
+    step(
+        &mut game,
+        &mut clock,
+        160,
+        &[Action::Key(Button::Primary, false)],
+    );
+    step(
+        &mut game,
+        &mut clock,
+        161,
+        &[Action::Key(Button::Primary, true)],
+    );
+    for n in 162..268 {
+        step(&mut game, &mut clock, n, &[]);
+    }
     assert_eq!(game.mined, 1);
     step(&mut game, &mut clock, 268, &[]);
     assert_eq!(game.mined, 2);
@@ -537,10 +591,23 @@ fn each_material_requires_full_hold_duration_before_spawning_a_drop() {
         let before = game.world.to_bytes();
         let parts: Vec<_> = game.mesh_parts().iter().map(|p| p.revision()).collect();
         let mut clock = Clock::default();
-        step(&mut game, &mut clock, 0, &[Action::Key(Button::Primary, true)]);
-        for n in 1..ticks - 1 { step(&mut game, &mut clock, n, &[]); }
+        step(
+            &mut game,
+            &mut clock,
+            0,
+            &[Action::Key(Button::Primary, true)],
+        );
+        for n in 1..ticks - 1 {
+            step(&mut game, &mut clock, n, &[]);
+        }
         assert_eq!(game.world.to_bytes(), before);
-        assert_eq!(game.mesh_parts().iter().map(|p| p.revision()).collect::<Vec<_>>(), parts);
+        assert_eq!(
+            game.mesh_parts()
+                .iter()
+                .map(|p| p.revision())
+                .collect::<Vec<_>>(),
+            parts
+        );
         assert_eq!(game.inventory.counts[material - 1], 1);
         assert_eq!(game.mining().unwrap().elapsed as u64, ticks - 1);
         step(&mut game, &mut clock, ticks - 1, &[]);
@@ -551,7 +618,13 @@ fn each_material_requires_full_hold_duration_before_spawning_a_drop() {
         assert_eq!(game.drops[0].age, 0);
         assert_eq!(game.mined, 1);
         assert!(game.mining().is_none());
-        assert!(game.models().iter().find(|m| m.key == "feedback/debris").unwrap().visible);
+        assert!(
+            game.models()
+                .iter()
+                .find(|m| m.key == "feedback/debris")
+                .unwrap()
+                .visible
+        );
     }
 }
 
@@ -564,12 +637,29 @@ fn release_and_target_change_cancel_partial_mining_while_full_inventory_can_cont
     assert!(game.edit_on_face(cell + IVec3::X, true, IVec3::Y));
     game.camera.pitch = 0.;
     let mut clock = Clock::default();
-    step(&mut game, &mut clock, 0, &[Action::Key(Button::Primary, true)]);
-    for n in 1..20 { step(&mut game, &mut clock, n, &[]); }
+    step(
+        &mut game,
+        &mut clock,
+        0,
+        &[Action::Key(Button::Primary, true)],
+    );
+    for n in 1..20 {
+        step(&mut game, &mut clock, n, &[]);
+    }
     assert_eq!(game.mining().unwrap().elapsed, 20);
-    step(&mut game, &mut clock, 20, &[Action::Key(Button::Primary, false)]);
+    step(
+        &mut game,
+        &mut clock,
+        20,
+        &[Action::Key(Button::Primary, false)],
+    );
     assert!(game.mining().is_none());
-    step(&mut game, &mut clock, 21, &[Action::Key(Button::Primary, true)]);
+    step(
+        &mut game,
+        &mut clock,
+        21,
+        &[Action::Key(Button::Primary, true)],
+    );
     assert_eq!(game.mining().unwrap().elapsed, 1);
     game.camera.yaw = 0.5;
     step(&mut game, &mut clock, 22, &[]);
@@ -594,23 +684,56 @@ fn incomplete_mining_is_not_saved_and_feedback_settles_without_world_changes() {
     let block = game.world.get(cell);
     let mut clock = Clock::default();
     let idle = game.models()[0].mesh.vertices.clone();
-    step(&mut game, &mut clock, 0, &[Action::Key(Button::Primary, true)]);
-    for n in 1..9 { step(&mut game, &mut clock, n, &[]); }
+    step(
+        &mut game,
+        &mut clock,
+        0,
+        &[Action::Key(Button::Primary, true)],
+    );
+    for n in 1..9 {
+        step(&mut game, &mut clock, n, &[]);
+    }
     assert_ne!(game.models()[0].mesh.vertices, idle);
-    assert!(game.models().iter().find(|m| m.key == "feedback/cracks").unwrap().visible);
+    assert!(
+        game.models()
+            .iter()
+            .find(|m| m.key == "feedback/cracks")
+            .unwrap()
+            .visible
+    );
     let data = save::encode(&game.snapshot(), &game.world).unwrap();
     let (snapshot, world) = save::decode(&data).unwrap();
     let loaded = Sandbox::from_snapshot(snapshot, world).unwrap();
     assert_eq!(loaded.world.get(cell), block);
     assert!(loaded.mining().is_none());
-    assert!(loaded.models().iter().filter(|m| m.key != "feedback/hand").all(|m| !m.visible));
-    for n in 9..crate::mining::duration(block) as u64 { step(&mut game, &mut clock, n, &[]); }
+    assert!(
+        loaded
+            .models()
+            .iter()
+            .filter(|m| m.key != "feedback/hand")
+            .all(|m| !m.visible)
+    );
+    for n in 9..crate::mining::duration(block) as u64 {
+        step(&mut game, &mut clock, n, &[]);
+    }
     let terrain = game.world.to_bytes();
     let inventory = game.inventory.clone();
     let start = crate::mining::duration(block) as u64;
-    step(&mut game, &mut clock, start, &[Action::Key(Button::Primary, false)]);
-    for n in start + 1..start + 40 { step(&mut game, &mut clock, n, &[]); }
-    assert!(game.models().iter().filter(|m| matches!(m.key, "feedback/cracks" | "feedback/debris")).all(|m| !m.visible));
+    step(
+        &mut game,
+        &mut clock,
+        start,
+        &[Action::Key(Button::Primary, false)],
+    );
+    for n in start + 1..start + 40 {
+        step(&mut game, &mut clock, n, &[]);
+    }
+    assert!(
+        game.models()
+            .iter()
+            .filter(|m| matches!(m.key, "feedback/cracks" | "feedback/debris"))
+            .all(|m| !m.visible)
+    );
     assert_eq!(game.world.to_bytes(), terrain);
     assert_eq!(game.inventory, inventory);
 }
@@ -623,26 +746,56 @@ fn a_broken_block_stays_on_the_ground_until_real_forward_input_reaches_it() {
     assert_eq!(game.target(false), Some(cell));
     let before = game.inventory.counts[3];
     let mut clock = Clock::default();
-    step(&mut game, &mut clock, 0, &[Action::Key(Button::Primary, true)]);
-    for n in 1..72 { step(&mut game, &mut clock, n, &[]); }
+    step(
+        &mut game,
+        &mut clock,
+        0,
+        &[Action::Key(Button::Primary, true)],
+    );
+    for n in 1..72 {
+        step(&mut game, &mut clock, n, &[]);
+    }
     assert_eq!(game.world.get(cell), 0);
     assert_eq!(game.inventory.counts[3], before);
     assert_eq!(game.drops.len(), 1);
     assert_eq!(game.drops[0].count, 1);
     assert_eq!(game.drops[0].age, 0);
-    step(&mut game, &mut clock, 72, &[Action::Key(Button::Primary, false)]);
-    for n in 73..110 { step(&mut game, &mut clock, n, &[]); }
-    assert_eq!(game.inventory.counts[3], before, "distant items must not teleport into inventory");
+    step(
+        &mut game,
+        &mut clock,
+        72,
+        &[Action::Key(Button::Primary, false)],
+    );
+    for n in 73..110 {
+        step(&mut game, &mut clock, n, &[]);
+    }
+    assert_eq!(
+        game.inventory.counts[3], before,
+        "distant items must not teleport into inventory"
+    );
     assert_eq!(game.drops.len(), 1);
     assert!(game.drops[0].age >= crate::drops::PICKUP_DELAY);
     let start = game.player.feet;
-    step(&mut game, &mut clock, 110, &[Action::Key(Button::Forward, true)]);
-    for n in 111..150 { step(&mut game, &mut clock, n, &[]); }
+    step(
+        &mut game,
+        &mut clock,
+        110,
+        &[Action::Key(Button::Forward, true)],
+    );
+    for n in 111..150 {
+        step(&mut game, &mut clock, n, &[]);
+    }
     assert!(game.player.feet.z < start.z - 1.5);
     assert!(game.drops.is_empty());
     assert_eq!(game.inventory.counts[3], before + 1);
-    for n in 150..170 { step(&mut game, &mut clock, n, &[]); }
-    assert_eq!(game.inventory.counts[3], before + 1, "a picked item must not be counted twice");
+    for n in 150..170 {
+        step(&mut game, &mut clock, n, &[]);
+    }
+    assert_eq!(
+        game.inventory.counts[3],
+        before + 1,
+        "a picked item must not be counted twice"
+    );
 }
 
 #[test]
@@ -651,11 +804,20 @@ fn mature_stacks_pick_only_available_capacity_and_survive_reopening_exactly_once
     let root = root("drop-stack");
     let mut game = Sandbox::open(root.clone(), 42).unwrap();
     game.inventory.counts[3] = CAPACITY - 2;
-    game.drops.push(Drop { item: 4, count: 3,
+    game.drops.push(Drop {
+        item: 4,
+        count: 3,
         position: (game.player.feet + Vec3::new(0., 0.30, -0.8)).to_array(),
-        velocity: [0.; 3], age: 0 });
-    for _ in 0..5 { assert_eq!(game.pickup_nearby(), [0; 5]); }
-    assert_eq!(game.drops[0].age, 0, "render or collection calls may not skip pickup delay");
+        velocity: [0.; 3],
+        age: 0,
+    });
+    for _ in 0..5 {
+        assert_eq!(game.pickup_nearby(), [0; 5]);
+    }
+    assert_eq!(
+        game.drops[0].age, 0,
+        "render or collection calls may not skip pickup delay"
+    );
     game.drops[0].age = PICKUP_DELAY;
     assert_eq!(game.pickup_nearby()[3], 2);
     assert_eq!(game.inventory.counts[3], CAPACITY);
@@ -688,7 +850,16 @@ fn full_ground_budget_refuses_breaking_atomically_and_placement_cannot_bury_item
     let cell = IVec3::new(40, 20, 40);
     game.inventory.selected = 0;
     assert!(game.edit_on_face(cell, true, IVec3::Y));
-    game.drops = vec![Drop { item: 5, count: CAPACITY, position: [20.5, 20.5, 20.5], velocity: [0.; 3], age: PICKUP_DELAY }; LIMIT];
+    game.drops = vec![
+        Drop {
+            item: 5,
+            count: CAPACITY,
+            position: [20.5, 20.5, 20.5],
+            velocity: [0.; 3],
+            age: PICKUP_DELAY
+        };
+        LIMIT
+    ];
     let world = game.world.to_bytes();
     let inventory = game.inventory.clone();
     let drops = game.drops.clone();
@@ -700,7 +871,13 @@ fn full_ground_budget_refuses_breaking_atomically_and_placement_cannot_bury_item
     assert_eq!(game.mined, mined);
     assert!(game.message.contains("地面物品过多"));
     let empty = cell + IVec3::X * 2;
-    game.drops = vec![Drop { item: 1, count: 1, position: (empty.as_vec3() + Vec3::splat(0.5)).to_array(), velocity: [0.; 3], age: PICKUP_DELAY }];
+    game.drops = vec![Drop {
+        item: 1,
+        count: 1,
+        position: (empty.as_vec3() + Vec3::splat(0.5)).to_array(),
+        velocity: [0.; 3],
+        age: PICKUP_DELAY,
+    }];
     assert!(!game.edit_on_face(empty, true, IVec3::Y));
     assert_eq!(game.world.get(empty), 0);
     assert_eq!(game.inventory, inventory);
@@ -741,15 +918,29 @@ fn actual_hold_can_break_with_full_inventory_but_never_loses_the_drop() {
     assert!(game.edit_on_face(cell, true, IVec3::Y));
     game.inventory.counts[3] = CAPACITY;
     let mut clock = Clock::default();
-    step(&mut game, &mut clock, 0, &[Action::Key(Button::Primary, true)]);
-    for n in 1..72 { step(&mut game, &mut clock, n, &[]); }
+    step(
+        &mut game,
+        &mut clock,
+        0,
+        &[Action::Key(Button::Primary, true)],
+    );
+    for n in 1..72 {
+        step(&mut game, &mut clock, n, &[]);
+    }
     assert_eq!(game.world.get(cell), 0);
     assert_eq!(game.inventory.counts[3], CAPACITY);
     assert_eq!(game.drops.len(), 1);
     assert_eq!(game.drops[0].item, 4);
     assert_eq!(game.drops[0].count, 1);
-    step(&mut game, &mut clock, 72, &[Action::Key(Button::Primary, false)]);
-    for n in 73..110 { step(&mut game, &mut clock, n, &[]); }
+    step(
+        &mut game,
+        &mut clock,
+        72,
+        &[Action::Key(Button::Primary, false)],
+    );
+    for n in 73..110 {
+        step(&mut game, &mut clock, n, &[]);
+    }
     let center = game.drops[0].center();
     game.player.feet = center - Vec3::Y * 0.4;
     assert_eq!(game.pickup_nearby(), [0; 5]);

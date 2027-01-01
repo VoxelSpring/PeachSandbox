@@ -13,7 +13,8 @@ fn take(dir: &Path, name: &str, game: &Sandbox, gpu: &mut Offscreen) -> Result<V
     let pixels = gpu.frame(game, game.camera(), &hud)?;
     fs::write(dir.join(format!("{name}.rgba")), pixels)?;
     fs::write(dir.join(format!("{name}-depth.rgba")), gpu.depth_rgba()?)?;
-    let layout: Value = serde_json::from_str(&hud.layout_with_widgets_json(1280, 720, game.widgets()))?;
+    let layout: Value =
+        serde_json::from_str(&hud.layout_with_widgets_json(1280, 720, game.widgets()))?;
     let stats = gpu.stats();
     let info = json!({"name":name,"commit":revision(),"layout":layout,"inventory":game.inventory,
         "part_uploads":stats.part_uploads,"part_buffer_allocations":stats.part_buffer_allocations,
@@ -22,22 +23,35 @@ fn take(dir: &Path, name: &str, game: &Sandbox, gpu: &mut Offscreen) -> Result<V
         "mined":game.mined,"placed":game.placed,"drops":game.drops,
         "mining":game.mining().map(|m| json!({"cell":m.cell.to_array(),"block":m.block,"elapsed":m.elapsed,"total":m.total})),
         "models":game.models().iter().map(|m| json!({"key":m.key,"visible":m.visible,"vertices":m.mesh.vertices.len()})).collect::<Vec<_>>()});
-    fs::write(dir.join(format!("{name}.json")), serde_json::to_vec_pretty(&info)?)?;
+    fs::write(
+        dir.join(format!("{name}.json")),
+        serde_json::to_vec_pretty(&info)?,
+    )?;
     Ok(info)
 }
 
 #[derive(Default)]
-struct Simulation { clock: Clock, number: u64 }
+struct Simulation {
+    clock: Clock,
+    number: u64,
+}
 
 impl Simulation {
     fn step(&mut self, game: &mut Sandbox, actions: &[Action]) {
         let at = Duration::from_nanos(self.number * 1_000_000_000 / 60);
-        for action in actions { self.clock.push(at, *action); }
-        self.clock.advance(Duration::from_nanos(((self.number + 1) * 1_000_000_000).div_ceil(60)), |tick| game.tick(tick));
+        for action in actions {
+            self.clock.push(at, *action);
+        }
+        self.clock.advance(
+            Duration::from_nanos(((self.number + 1) * 1_000_000_000).div_ceil(60)),
+            |tick| game.tick(tick),
+        );
         self.number += 1;
     }
     fn wait(&mut self, game: &mut Sandbox, ticks: u32) {
-        for _ in 0..ticks { self.step(game, &[]); }
+        for _ in 0..ticks {
+            self.step(game, &[]);
+        }
     }
 }
 
@@ -48,15 +62,21 @@ fn collect_fixture(game: &mut Sandbox) -> Result<()> {
     let camera = game.camera;
     let mut sim = Simulation::default();
     for _ in 0..128 {
-        let Some(drop) = game.drops.first() else { break; };
+        let Some(drop) = game.drops.first() else {
+            break;
+        };
         let p = drop.center();
         game.player = Character::new(Vec3::new(p.x, p.y.floor(), p.z));
         game.camera.eye = game.player.eye();
         for _ in 0..90 {
             sim.step(game, &[]);
-            if game.drops.is_empty() { break; }
+            if game.drops.is_empty() {
+                break;
+            }
         }
-        if !game.drops.is_empty() { return Err("fixture could not pick up its item".into()); }
+        if !game.drops.is_empty() {
+            return Err("fixture could not pick up its item".into());
+        }
     }
     game.player = Character::new(feet);
     game.camera = camera;
@@ -91,9 +111,16 @@ pub fn capture(dir: &Path) -> Result<()> {
     frames.push(take(dir, "reloaded", &loaded, &mut rebuilt)?);
     let wood = IVec3::new(32, 6, 29);
     game.inventory.selected = 3;
-    for (name, mode) in [("wood-y", PlacementMode::Vertical), ("wood-x", PlacementMode::AlongX), ("wood-z", PlacementMode::AlongZ)] {
+    for (name, mode) in [
+        ("wood-y", PlacementMode::Vertical),
+        ("wood-x", PlacementMode::AlongX),
+        ("wood-z", PlacementMode::AlongZ),
+    ] {
         game.placement_mode = mode;
-        if game.world.get(wood) != 0 { assert!(game.edit(wood, false)); collect_fixture(&mut game)?; }
+        if game.world.get(wood) != 0 {
+            assert!(game.edit(wood, false));
+            collect_fixture(&mut game)?;
+        }
         assert!(game.edit_on_face(wood, true, IVec3::Y));
         frames.push(take(dir, name, &game, &mut gpu)?);
     }
@@ -104,8 +131,14 @@ pub fn capture(dir: &Path) -> Result<()> {
     frames.push(take(dir, "wood-reloaded", &loaded, &mut rebuilt)?);
     game.inventory.selected = 2;
     game.inventory.counts[2] = 1;
-    let modes = [PlacementMode::Vertical, PlacementMode::Down, PlacementMode::AlongX,
-        PlacementMode::AgainstX, PlacementMode::AlongZ, PlacementMode::AgainstZ];
+    let modes = [
+        PlacementMode::Vertical,
+        PlacementMode::Down,
+        PlacementMode::AlongX,
+        PlacementMode::AgainstX,
+        PlacementMode::AlongZ,
+        PlacementMode::AgainstZ,
+    ];
     for (face, mode) in modes.into_iter().enumerate() {
         for turns in 0..4 {
             assert!(game.edit(wood, false));
@@ -113,7 +146,12 @@ pub fn capture(dir: &Path) -> Result<()> {
             game.placement_mode = mode;
             game.quarter_turns = turns;
             assert!(game.edit_on_face(wood, true, IVec3::Y));
-            frames.push(take(dir, &format!("grass-{}", face * 4 + turns as usize), &game, &mut gpu)?);
+            frames.push(take(
+                dir,
+                &format!("grass-{}", face * 4 + turns as usize),
+                &game,
+                &mut gpu,
+            )?);
         }
     }
     let checkpoint = save::encode(&game.snapshot(), &game.world)?;
@@ -122,11 +160,14 @@ pub fn capture(dir: &Path) -> Result<()> {
     let mut rebuilt = Offscreen::new(&loaded, 1280, 720)?;
     frames.push(take(dir, "grass-reloaded", &loaded, &mut rebuilt)?);
     frames.extend(mining_capture(dir)?);
-    fs::write(dir.join("capture.json"), serde_json::to_vec_pretty(&json!({
-        "commit":revision(),"adapter":gpu.adapter_name(),"frames":frames.len(),
-        "mode":"offscreen-synchronous-readback","display_fps_measured":false,
-        "motion_sequence":{"prefix":"motion-","frames":24,"interval_ticks":3,"simulation_hz":60}
-    }))?)?;
+    fs::write(
+        dir.join("capture.json"),
+        serde_json::to_vec_pretty(&json!({
+            "commit":revision(),"adapter":gpu.adapter_name(),"frames":frames.len(),
+            "mode":"offscreen-synchronous-readback","display_fps_measured":false,
+            "motion_sequence":{"prefix":"motion-","frames":24,"interval_ticks":3,"simulation_hz":60}
+        }))?,
+    )?;
     Ok(())
 }
 
@@ -144,15 +185,30 @@ fn mining_capture(dir: &Path) -> Result<Vec<Value>> {
     let mut gpu = Offscreen::new(&game, 1280, 720)?;
     let mut frames = vec![take(dir, "mining-idle", &game, &mut gpu)?];
     for elapsed in 1..=72 {
-        if elapsed == 1 { sim.step(&mut game, &[Action::Key(Button::Primary, true)]); }
-        else { sim.step(&mut game, &[]); }
-        if let Some(name) = match elapsed { 6 => Some("mining-start"), 42 => Some("mining-mid"), 60 => Some("mining-late"), _ => None } {
+        if elapsed == 1 {
+            sim.step(&mut game, &[Action::Key(Button::Primary, true)]);
+        } else {
+            sim.step(&mut game, &[]);
+        }
+        if let Some(name) = match elapsed {
+            6 => Some("mining-start"),
+            42 => Some("mining-mid"),
+            60 => Some("mining-late"),
+            _ => None,
+        } {
             assert_eq!(game.world.to_bytes(), terrain);
             assert_eq!(game.inventory, inventory);
             assert!(game.drops.is_empty());
             frames.push(take(dir, name, &game, &mut gpu)?);
         }
-        if elapsed % 3 == 0 { frames.push(take(dir, &format!("motion-{:03}", elapsed / 3 - 1), &game, &mut gpu)?); }
+        if elapsed % 3 == 0 {
+            frames.push(take(
+                dir,
+                &format!("motion-{:03}", elapsed / 3 - 1),
+                &game,
+                &mut gpu,
+            )?);
+        }
     }
     assert_eq!(game.world.get(cell), 0);
     assert_eq!(game.inventory, inventory);

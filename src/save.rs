@@ -89,7 +89,11 @@ pub fn decode(data: &[u8]) -> Result<(Snapshot, VoxelWorld)> {
     if version < 4 && !snapshot.drops.is_empty() {
         return Err("saved drops require sandbox schema 4".into());
     }
-    if snapshot.drops.iter().any(|drop| drops::embedded(&world, drop.center())) {
+    if snapshot
+        .drops
+        .iter()
+        .any(|drop| drops::embedded(&world, drop.center()))
+    {
         return Err("saved item stack intersects terrain".into());
     }
     for key in world.chunk_keys() {

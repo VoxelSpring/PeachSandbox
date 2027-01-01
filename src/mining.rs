@@ -23,8 +23,15 @@ pub struct Mining {
 
 impl Mining {
     pub fn new(cell: IVec3, block: u16) -> Self {
-        Self { cell, block, elapsed: 0, total: duration(block) }
+        Self {
+            cell,
+            block,
+            elapsed: 0,
+            total: duration(block),
+        }
     }
 
-    pub fn progress(self) -> f32 { self.elapsed as f32 / self.total as f32 }
+    pub fn progress(self) -> f32 {
+        self.elapsed as f32 / self.total as f32
+    }
 }

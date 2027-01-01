@@ -2,8 +2,8 @@ use crate::{
     block::{self, PlacementMode},
     drops::{self, Drop as ItemDrop},
     feedback::Feedback,
-    mining::Mining,
     inventory::{Inventory, KINDS, NAMES},
+    mining::Mining,
     save::{self, Snapshot},
     world,
 };
@@ -321,22 +321,38 @@ impl Sandbox {
         true
     }
 
-    pub fn mining(&self) -> Option<Mining> { self.mining }
+    pub fn mining(&self) -> Option<Mining> {
+        self.mining
+    }
 
     fn pickup_result(&mut self, picked: [u16; KINDS]) {
         let total: u16 = picked.iter().sum();
-        if total == 0 { return; }
+        if total == 0 {
+            return;
+        }
         self.dirty = true;
         self.message = if let Some(index) = picked.iter().position(|count| *count > 0) {
-            if picked.iter().filter(|count| **count > 0).count() == 1 { format!("已拾取 {} × {}", NAMES[index], total) }
-            else { format!("已拾取 {total} 个物品") }
-        } else { unreachable!("nonzero pickup total") };
+            if picked.iter().filter(|count| **count > 0).count() == 1 {
+                format!("已拾取 {} × {}", NAMES[index], total)
+            } else {
+                format!("已拾取 {total} 个物品")
+            }
+        } else {
+            unreachable!("nonzero pickup total")
+        };
     }
 
     /// Collect nearby mature item stacks without advancing simulation time.
     pub fn pickup_nearby(&mut self) -> [u16; KINDS] {
-        if self.bag_open { return [0; KINDS]; }
-        let picked = drops::collect(&mut self.drops, &self.world, self.player.feet, &mut self.inventory);
+        if self.bag_open {
+            return [0; KINDS];
+        }
+        let picked = drops::collect(
+            &mut self.drops,
+            &self.world,
+            self.player.feet,
+            &mut self.inventory,
+        );
         self.pickup_result(picked);
         self.refresh_ui();
         picked
@@ -345,15 +361,26 @@ impl Sandbox {
     fn mine_held(&mut self, pressed: bool) {
         let Some(hit) = self.aimed() else {
             self.mining = None;
-            if pressed { self.message = "请对准 6 米内的方块".into(); }
+            if pressed {
+                self.message = "请对准 6 米内的方块".into();
+            }
             return;
         };
         if hit.cell.y == 0 || !drops::can_spawn(&self.drops, hit.cell, block::item(hit.block)) {
             self.mining = None;
-            self.message = if hit.cell.y == 0 { "基岩不能采集或替换" } else { "地面物品过多 · 请先拾取一些" }.into();
+            self.message = if hit.cell.y == 0 {
+                "基岩不能采集或替换"
+            } else {
+                "地面物品过多 · 请先拾取一些"
+            }
+            .into();
             return;
         }
-        if pressed || self.mining.is_none_or(|m| m.cell != hit.cell || m.block != hit.block) {
+        if pressed
+            || self
+                .mining
+                .is_none_or(|m| m.cell != hit.cell || m.block != hit.block)
+        {
             self.mining = Some(Mining::new(hit.cell, hit.block));
         }
         let mining = self.mining.as_mut().expect("mining target established");
@@ -368,8 +395,22 @@ impl Sandbox {
     }
 
     pub fn refresh_ui(&mut self) {
-        if self.bag_open || self.mining.is_some_and(|m| self.world.get(m.cell) != m.block) { self.mining = None; }
-        self.feedback.update(self.camera, self.mining, self.bag_open, &self.drops, self.ticks).expect("valid feedback poses");
+        if self.bag_open
+            || self
+                .mining
+                .is_some_and(|m| self.world.get(m.cell) != m.block)
+        {
+            self.mining = None;
+        }
+        self.feedback
+            .update(
+                self.camera,
+                self.mining,
+                self.bag_open,
+                &self.drops,
+                self.ticks,
+            )
+            .expect("valid feedback poses");
         let mining_percent = self.mining.map(|m| (m.elapsed * 100 / m.total) / 5 * 5);
         let target = self
             .aimed()
@@ -460,7 +501,13 @@ impl Sandbox {
         if let Some(percent) = mining_percent {
             let filled = (percent / 10) as usize;
             let bar = format!("{}{}", "■".repeat(filled), "□".repeat(10 - filled));
-            self.widgets.push(Widget::label("mining", format!("挖掘 {percent}%  {bar}")).place([0.5, 0.5], [0., 76.], [188., 32.]));
+            self.widgets.push(
+                Widget::label("mining", format!("挖掘 {percent}%  {bar}")).place(
+                    [0.5, 0.5],
+                    [0., 76.],
+                    [188., 32.],
+                ),
+            );
         }
         for (i, id) in SLOT_IDS.iter().enumerate() {
             let text = format!(
@@ -538,7 +585,9 @@ impl Game for Sandbox {
     fn mesh_parts(&self) -> &[MeshPart] {
         &self.parts
     }
-    fn models(&self) -> &[Model] { self.feedback.models() }
+    fn models(&self) -> &[Model] {
+        self.feedback.models()
+    }
     fn dynamic(&self) -> &[DynamicObject] {
         &self.outline
     }
@@ -647,25 +696,49 @@ impl Game for Sandbox {
             self.camera.eye = self.player.eye();
             self.dirty |= before != (self.player.feet, self.camera.yaw, self.camera.pitch);
             if !self.drops.is_empty() {
-                let picked = drops::step(&mut self.drops, &self.world, self.player.feet, &mut self.inventory);
+                let picked = drops::step(
+                    &mut self.drops,
+                    &self.world,
+                    self.player.feet,
+                    &mut self.inventory,
+                );
                 self.dirty = true;
                 self.pickup_result(picked);
             }
             let primary = input.held(Button::Primary) || input.pressed(Button::Primary);
             let secondary = input.held(Button::Secondary) || input.pressed(Button::Secondary);
-            if !primary && !secondary { self.release_required = false; self.place_cooldown = 0; self.mining_recovery = 0; }
+            if !primary && !secondary {
+                self.release_required = false;
+                self.place_cooldown = 0;
+                self.mining_recovery = 0;
+            }
             self.place_cooldown = self.place_cooldown.saturating_sub(1);
             if !self.release_required && primary && !secondary {
-                if input.pressed(Button::Primary) { self.mining_recovery = 0; }
-                if self.mining_recovery == 0 { self.mine_held(input.pressed(Button::Primary)); }
+                if input.pressed(Button::Primary) {
+                    self.mining_recovery = 0;
+                }
+                if self.mining_recovery == 0 {
+                    self.mine_held(input.pressed(Button::Primary));
+                }
             } else {
                 self.mining = None;
-                if !self.release_required && secondary && (input.pressed(Button::Secondary) || self.place_cooldown == 0) {
+                if !self.release_required
+                    && secondary
+                    && (input.pressed(Button::Secondary) || self.place_cooldown == 0)
+                {
                     match self.aimed() {
                         Some(hit) => {
-                            if self.edit_on_face(hit.cell + hit.hit.normal.as_ivec3(), true, hit.hit.normal.as_ivec3()) { self.feedback.placed(); }
+                            if self.edit_on_face(
+                                hit.cell + hit.hit.normal.as_ivec3(),
+                                true,
+                                hit.hit.normal.as_ivec3(),
+                            ) {
+                                self.feedback.placed();
+                            }
                         }
-                        None => { self.message = "请对准 6 米内的方块".into(); }
+                        None => {
+                            self.message = "请对准 6 米内的方块".into();
+                        }
                     }
                     self.place_cooldown = 12;
                 }

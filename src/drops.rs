@@ -171,7 +171,8 @@ pub fn collect(
         let closest = Vec3::new(feet.x, p.y.clamp(feet.y + 0.2, feet.y + 1.4), feet.z);
         let index = drop.item as usize - 1;
         let room = CAPACITY.saturating_sub(inventory.counts[index]);
-        if drop.age < PICKUP_DELAY || room == 0
+        if drop.age < PICKUP_DELAY
+            || room == 0
             || p.distance_squared(closest) > PICKUP_RADIUS * PICKUP_RADIUS
         {
             return true;
@@ -180,7 +181,9 @@ pub fn collect(
         let distance = p.distance(origin);
         let visible = distance < 0.01
             || Ray::new(origin, p - origin, distance).is_some_and(|ray| {
-                world.raycast(&ray).is_none_or(|hit| hit.hit.distance >= distance - HALF)
+                world
+                    .raycast(&ray)
+                    .is_none_or(|hit| hit.hit.distance >= distance - HALF)
             });
         if visible {
             let count = drop.count.min(room);
@@ -237,13 +240,19 @@ mod tests {
         inventory.counts[0] = CAPACITY - 1;
         let mut drops = vec![stack()];
         drops[0].age = PICKUP_DELAY - 1;
-        assert_eq!(collect(&mut drops, &world, feet, &mut inventory), [0; KINDS]);
+        assert_eq!(
+            collect(&mut drops, &world, feet, &mut inventory),
+            [0; KINDS]
+        );
         assert_eq!(drops[0].count, 3);
         assert_eq!(step(&mut drops, &world, feet, &mut inventory)[0], 1);
         assert_eq!(inventory.counts[0], CAPACITY);
         assert_eq!(drops[0].count, 2);
         let unchanged = drops.clone();
-        assert_eq!(collect(&mut drops, &world, feet, &mut inventory), [0; KINDS]);
+        assert_eq!(
+            collect(&mut drops, &world, feet, &mut inventory),
+            [0; KINDS]
+        );
         assert_eq!(drops, unchanged);
         inventory.counts[0] -= 2;
         assert_eq!(collect(&mut drops, &world, feet, &mut inventory)[0], 2);
@@ -304,10 +313,16 @@ mod tests {
         drops[0].position = [2.5, 1.5, 3.181];
         let mut inventory = Inventory::default();
         let original = inventory.clone();
-        assert_eq!(collect(&mut drops, &world, Vec3::new(2.5, 1., 1.95), &mut inventory), [0; KINDS]);
+        assert_eq!(
+            collect(&mut drops, &world, Vec3::new(2.5, 1., 1.95), &mut inventory),
+            [0; KINDS]
+        );
         assert_eq!(inventory, original);
         assert_eq!(drops.len(), 1);
-        assert_eq!(collect(&mut drops, &world, Vec3::new(2.5, 1., 3.8), &mut inventory)[0], 3);
+        assert_eq!(
+            collect(&mut drops, &world, Vec3::new(2.5, 1., 3.8), &mut inventory)[0],
+            3
+        );
         assert!(drops.is_empty());
     }
 }

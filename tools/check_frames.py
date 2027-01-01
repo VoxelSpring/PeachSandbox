@@ -78,7 +78,7 @@ def main():
             assert frame["mining"]["elapsed"] == elapsed and frame["mining"]["total"] == 72
             assert frame["inventory"] == initial["inventory"] and frame["mined"] == initial["mined"]
             assert frame["part_uploads"] == initial["part_uploads"], "progress rebuilt terrain"
-            assert "mining" in {c["id"] for c in frame["layout"]["controls"]}
+            assert "ui/mining" in {c["id"] for c in frame["layout"]["controls"]}, frame["name"]
         assert stages[4]["mined"] == initial["mined"] + 1
         assert stages[4]["inventory"] == initial["inventory"], "breaking bypassed item pickup"
         assert len(stages[4]["drops"]) == 1 and stages[4]["drops"][0]["item"] == 4
