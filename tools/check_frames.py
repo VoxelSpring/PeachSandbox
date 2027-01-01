@@ -36,8 +36,9 @@ def main():
     try:
         for path in ROOT.glob("*.rgba"):
             png(path.stem)
-        names = ("spawn", "mined", "replaced", "inventory", "restored", "reloaded", "wood-y", "wood-x", "wood-z", "wood-reloaded") + tuple(f"grass-{i}" for i in range(24)) + ("grass-reloaded",)
-        names += ("mining-idle", "mining-start", "mining-mid", "mining-late", "mining-broken", "mining-held", "mining-debris", "mining-settled", "mining-cancelled", "placement-push")
+        names = ("spawn", "mined", "picked-up", "replaced", "inventory", "restored", "reloaded", "wood-y", "wood-x", "wood-z", "wood-reloaded") + tuple(f"grass-{i}" for i in range(24)) + ("grass-reloaded",)
+        names += ("mining-idle", "mining-start", "mining-mid", "mining-late", "mining-broken", "mining-held", "mining-debris", "mining-settled", "mining-cancelled", "placement-push", "drop-rotated", "drop-reloaded", "drop-picked", "drop-picked-repeat", "drop-full", "drop-full-picked")
+        names += tuple(f"motion-{i:03}" for i in range(24))
         for name in names:
             frame = report(name)
             assert frame["commit"] == result["commit"]
@@ -55,7 +56,9 @@ def main():
             start, end = y * 1280 * 4, (y + 1) * 1280 * 4
             assert a[start:end] == b[start:end], ("reload changed world rendering", y)
         assert rgba("inventory") != rgba("restored"), "bag panel did not appear"
-        assert report("spawn")["inventory"]["counts"][2] + 1 == report("mined")["inventory"]["counts"][2]
+        assert report("spawn")["inventory"] == report("mined")["inventory"], "mining bypassed physical pickup"
+        assert len(report("mined")["drops"]) == 1 and not report("picked-up")["drops"]
+        assert report("spawn")["inventory"]["counts"][2] + 1 == report("picked-up")["inventory"]["counts"][2]
         assert report("spawn")["inventory"]["counts"] == report("replaced")["inventory"]["counts"]
         depth = rgba("wood-y-depth")
         assert depth == rgba("wood-x-depth") == rgba("wood-z-depth") == rgba("wood-reloaded-depth")
@@ -71,13 +74,15 @@ def main():
         assert crop("grass-23") == crop("grass-reloaded"), "grass direction or roll lost on reload"
         stages = [report("mining-"+stage) for stage in ("idle", "start", "mid", "late", "broken", "debris", "settled")]
         initial = stages[0]
-        for frame, elapsed in zip(stages[1:4], (6, 36, 66)):
+        for frame, elapsed in zip(stages[1:4], (6, 42, 60)):
             assert frame["mining"]["elapsed"] == elapsed and frame["mining"]["total"] == 72
             assert frame["inventory"] == initial["inventory"] and frame["mined"] == initial["mined"]
             assert frame["part_uploads"] == initial["part_uploads"], "progress rebuilt terrain"
             assert "mining" in {c["id"] for c in frame["layout"]["controls"]}
         assert stages[4]["mined"] == initial["mined"] + 1
-        assert stages[4]["inventory"]["counts"][3] == initial["inventory"]["counts"][3] + 1
+        assert stages[4]["inventory"] == initial["inventory"], "breaking bypassed item pickup"
+        assert len(stages[4]["drops"]) == 1 and stages[4]["drops"][0]["item"] == 4
+        assert stages[4]["drops"][0]["count"] == 1
         assert stages[4]["mining"] is None
         assert rgba("mining-broken") == rgba("mining-held"), "reading a frame advanced effects"
         assert crop("mining-start") != crop("mining-mid") != crop("mining-late"), "cracks did not advance"
@@ -87,6 +92,24 @@ def main():
             return next(m["visible"] for m in frame["models"] if m["key"] == "feedback/"+key)
         assert visible(stages[4], "debris") and visible(stages[5], "debris") and not visible(stages[6], "debris")
         assert all(not visible(stages[6], key) for key in ("cracks", "debris"))
+        assert report("drop-rotated")["drops"][0]["position"] == stages[6]["drops"][0]["position"], "drop failed to settle"
+        assert stages[4]["drops"][0]["position"] != stages[6]["drops"][0]["position"], "drop did not fall"
+        assert crop("drop-rotated") != crop("mining-settled"), "settled item did not rotate or float"
+        assert report("drop-reloaded")["drops"] == report("drop-rotated")["drops"]
+        assert crop("drop-reloaded") == crop("drop-rotated"), "reload changed the saved item rendering"
+        picked, repeat = report("drop-picked"), report("drop-picked-repeat")
+        assert not picked["drops"] and not repeat["drops"]
+        assert picked["inventory"] == repeat["inventory"], "same drop was picked twice"
+        assert picked["inventory"]["counts"][3] == initial["inventory"]["counts"][3] + 1
+        full, collected = report("drop-full"), report("drop-full-picked")
+        assert full["inventory"]["counts"][3] == 999 and len(full["drops"]) == 1
+        assert collected["inventory"]["counts"][3] == 999 and not collected["drops"]
+        for frame in (initial, *stages, picked, repeat, full, collected):
+            assert len(frame["models"]) == 131, "model pool grew with pickups"
+            assert all(m["vertices"] == 24 for m in frame["models"] if m["key"].startswith("drop/"))
+        result.update(physical_item_drop=True, proximity_pickup=True, full_inventory_preserves_drop=True,
+                      item_survives_reload=True, exactly_once_pickup=True,
+                      dropped_item_model_budget=128, saved_item_rotation_matches=True)
         result.update(progressive_mining=True, early_inventory_unchanged=True, cracks_animate=True,
                       bounded_debris=True, cancellation_restores_world_pixels=True,
                       material_mining_seconds={"stone":1.8,"soil":0.6,"grass":0.7,"wood":1.2,"leaves":0.4})

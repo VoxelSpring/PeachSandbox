@@ -7,12 +7,14 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tomllib
 
 from stage_fonts import stage
 
 
 def main():
     root = Path.cwd()
+    manifest = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))
     payload = root / "artifacts/windows-x64"
     payload.mkdir(parents=True)
     shutil.copyfile("target/release/peach-sandbox.exe", payload / "peach-sandbox.exe")
@@ -39,11 +41,11 @@ def main():
     notices = engine.dependency_notices(messages, docs)
     (payload / "THIRD-PARTY.txt").write_text(notices, encoding="utf-8")
     shutil.copyfile(docs / "COPYRIGHT-library.html", payload / "RUST-LIBRARY.html")
-    build = {"game": "PeachSandbox", "version": "0.3.0", "commit": os.environ["GITHUB_SHA"],
-             "engine_commit": "030761f82c900ff91103841d35967d807ba895a9",
+    build = {"game": "PeachSandbox", "version": manifest["package"]["version"], "commit": os.environ["GITHUB_SHA"],
+             "engine_commit": manifest["dependencies"]["peach-client"]["rev"],
              "source": "https://github.com/VoxelSpring/PeachSandbox", "signature": "unsigned-development-build"}
     (payload / "build.json").write_text(json.dumps(build, indent=2), encoding="utf-8")
-    (payload / "README.txt").write_text("桃野 · PeachSandbox\n完整解压后运行 peach-sandbox.exe。WASD 移动、鼠标观察、空格跳跃。\n左键采集、右键放置、Q 换材、F1 方向、F2 旋转、R 背包、F 保存、Esc 设置、Tab 界面。\n存档在 %LOCALAPPDATA%/PeachSandbox/worlds/first-camp，正常退出会保存。\n这是未签名的开发版本，保留 fonts 目录。详细操作和许可见 README.md 与 LICENSE.txt。\n源码：https://github.com/VoxelSpring/PeachSandbox\n", encoding="utf-8-sig")
+    (payload / "README.txt").write_text("桃野 · PeachSandbox\n完整解压后运行 peach-sandbox.exe。WASD 移动、鼠标观察、空格跳跃。\n按住左键挖掘、右键放置、Q 换材、F1 方向、F2 旋转、R 背包、F 保存、Esc 设置、Tab 界面。\n挖碎后先生成地面物品，靠近拾取才进背包；满包时留在地上。\n存档在 %LOCALAPPDATA%/PeachSandbox/worlds/first-camp，正常退出会保存。\n这是未签名的开发版本，保留 fonts 目录。详细操作和许可见 README.md 与 LICENSE.txt。\n源码：https://github.com/VoxelSpring/PeachSandbox\n", encoding="utf-8-sig")
     lines = []
     for path in sorted(p for p in payload.rglob("*") if p.is_file()):
         lines.append(hashlib.sha256(path.read_bytes()).hexdigest() + "  " + path.relative_to(payload).as_posix())

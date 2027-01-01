@@ -1,5 +1,6 @@
 use crate::{
     block::{self, PlacementMode},
+    drops::{self, Drop as ItemDrop},
     feedback::Feedback,
     mining::Mining,
     inventory::{Inventory, KINDS, NAMES},
@@ -23,6 +24,7 @@ pub struct Sandbox {
     pub player: Character,
     pub camera: Camera,
     pub inventory: Inventory,
+    pub drops: Vec<ItemDrop>,
     pub seed: u32,
     pub mined: u64,
     pub placed: u64,
@@ -79,6 +81,7 @@ impl Sandbox {
             player,
             camera,
             inventory: Inventory::default(),
+            drops: Vec::new(),
             seed,
             mined: 0,
             placed: 0,
@@ -141,6 +144,7 @@ impl Sandbox {
             vertical_fov: 1.06,
         };
         game.inventory = snapshot.inventory;
+        game.drops = snapshot.drops;
         game.mined = snapshot.mined;
         game.placed = snapshot.placed;
         game.ticks = snapshot.ticks;
@@ -160,12 +164,13 @@ impl Sandbox {
 
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
-            schema: "peach.sandbox/3".into(),
+            schema: "peach.sandbox/4".into(),
             seed: self.seed,
             feet: self.player.feet.to_array(),
             yaw: self.camera.yaw,
             pitch: self.camera.pitch,
             inventory: self.inventory.clone(),
+            drops: self.drops.clone(),
             mined: self.mined,
             placed: self.placed,
             ticks: self.ticks,
@@ -279,6 +284,9 @@ impl Sandbox {
             if world::solid(cell).overlaps(self.player.feet) {
                 return self.reject("不能在角色身体内放置");
             }
+            if self.drops.iter().any(|drop| drop.overlaps(cell)) {
+                return self.reject("这里有掉落物 · 拾取后再放置");
+            }
             block = self
                 .placement_mode
                 .place(self.inventory.block(), self.quarter_turns, normal);
@@ -290,8 +298,8 @@ impl Sandbox {
             if old == 0 {
                 return self.reject("这里没有可采集的方块");
             }
-            if !self.inventory.add(block::item(old)) {
-                return self.reject("该材料已满 · 请先使用一些");
+            if !drops::spawn(&mut self.drops, cell, block::item(old)) {
+                return self.reject("地面物品过多 · 请先拾取一些");
             }
             block = 0;
             self.mined = self.mined.saturating_add(1);
@@ -306,7 +314,7 @@ impl Sandbox {
         self.message = if place {
             "已放置 · 继续搭建你的营地"
         } else {
-            "已采集 · 材料已放入背包"
+            "已挖碎 · 靠近地上的物品拾取"
         }
         .into();
         self.refresh_ui();
@@ -315,15 +323,34 @@ impl Sandbox {
 
     pub fn mining(&self) -> Option<Mining> { self.mining }
 
+    fn pickup_result(&mut self, picked: [u16; KINDS]) {
+        let total: u16 = picked.iter().sum();
+        if total == 0 { return; }
+        self.dirty = true;
+        self.message = if let Some(index) = picked.iter().position(|count| *count > 0) {
+            if picked.iter().filter(|count| **count > 0).count() == 1 { format!("已拾取 {} × {}", NAMES[index], total) }
+            else { format!("已拾取 {total} 个物品") }
+        } else { unreachable!("nonzero pickup total") };
+    }
+
+    /// Collect nearby mature item stacks without advancing simulation time.
+    pub fn pickup_nearby(&mut self) -> [u16; KINDS] {
+        if self.bag_open { return [0; KINDS]; }
+        let picked = drops::collect(&mut self.drops, &self.world, self.player.feet, &mut self.inventory);
+        self.pickup_result(picked);
+        self.refresh_ui();
+        picked
+    }
+
     fn mine_held(&mut self, pressed: bool) {
         let Some(hit) = self.aimed() else {
             self.mining = None;
             if pressed { self.message = "请对准 6 米内的方块".into(); }
             return;
         };
-        if hit.cell.y == 0 || !self.inventory.can_add(block::item(hit.block)) {
+        if hit.cell.y == 0 || !drops::can_spawn(&self.drops, hit.cell, block::item(hit.block)) {
             self.mining = None;
-            self.message = if hit.cell.y == 0 { "基岩不能采集或替换" } else { "该材料已满 · 请先使用一些" }.into();
+            self.message = if hit.cell.y == 0 { "基岩不能采集或替换" } else { "地面物品过多 · 请先拾取一些" }.into();
             return;
         }
         if pressed || self.mining.is_none_or(|m| m.cell != hit.cell || m.block != hit.block) {
@@ -342,7 +369,7 @@ impl Sandbox {
 
     pub fn refresh_ui(&mut self) {
         if self.bag_open || self.mining.is_some_and(|m| self.world.get(m.cell) != m.block) { self.mining = None; }
-        self.feedback.update(self.camera, self.mining, self.bag_open).expect("valid feedback poses");
+        self.feedback.update(self.camera, self.mining, self.bag_open, &self.drops, self.ticks).expect("valid feedback poses");
         let mining_percent = self.mining.map(|m| (m.elapsed * 100 / m.total) / 5 * 5);
         let target = self
             .aimed()
@@ -549,6 +576,7 @@ impl Game for Sandbox {
         self.dirty = true;
         self.release_required = true;
         self.mining = None;
+        self.mining_recovery = 0;
         self.feedback.clear();
         self.refresh_ui();
     }
@@ -581,6 +609,7 @@ impl Game for Sandbox {
             self.bag_open = !self.bag_open;
             self.place_cooldown = 0;
             self.mining = None;
+            self.mining_recovery = 0;
             self.feedback.clear();
             self.release_required = true;
         }
@@ -617,6 +646,11 @@ impl Game for Sandbox {
             );
             self.camera.eye = self.player.eye();
             self.dirty |= before != (self.player.feet, self.camera.yaw, self.camera.pitch);
+            if !self.drops.is_empty() {
+                let picked = drops::step(&mut self.drops, &self.world, self.player.feet, &mut self.inventory);
+                self.dirty = true;
+                self.pickup_result(picked);
+            }
             let primary = input.held(Button::Primary) || input.pressed(Button::Primary);
             let secondary = input.held(Button::Secondary) || input.pressed(Button::Secondary);
             if !primary && !secondary { self.release_required = false; self.place_cooldown = 0; self.mining_recovery = 0; }

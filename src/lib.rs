@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod block;
+pub mod drops;
 mod feedback;
 pub mod game;
 pub mod inventory;

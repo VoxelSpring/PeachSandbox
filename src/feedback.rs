@@ -1,8 +1,139 @@
 //! Bounded, deterministic presentation. Nothing here changes world or inventory.
-use crate::{block, mining::Mining};
+use crate::{block, drops::{Drop, LIMIT}, mining::Mining};
 use glam::{IVec3, Quat, Vec2, Vec3};
 use peach_client::{Cuboid, Material, Mesh, Model, Result};
 use peach_core::Camera;
+
+const DROP_KEYS: [&str; LIMIT] = [
+    "drop/000",
+    "drop/001",
+    "drop/002",
+    "drop/003",
+    "drop/004",
+    "drop/005",
+    "drop/006",
+    "drop/007",
+    "drop/008",
+    "drop/009",
+    "drop/010",
+    "drop/011",
+    "drop/012",
+    "drop/013",
+    "drop/014",
+    "drop/015",
+    "drop/016",
+    "drop/017",
+    "drop/018",
+    "drop/019",
+    "drop/020",
+    "drop/021",
+    "drop/022",
+    "drop/023",
+    "drop/024",
+    "drop/025",
+    "drop/026",
+    "drop/027",
+    "drop/028",
+    "drop/029",
+    "drop/030",
+    "drop/031",
+    "drop/032",
+    "drop/033",
+    "drop/034",
+    "drop/035",
+    "drop/036",
+    "drop/037",
+    "drop/038",
+    "drop/039",
+    "drop/040",
+    "drop/041",
+    "drop/042",
+    "drop/043",
+    "drop/044",
+    "drop/045",
+    "drop/046",
+    "drop/047",
+    "drop/048",
+    "drop/049",
+    "drop/050",
+    "drop/051",
+    "drop/052",
+    "drop/053",
+    "drop/054",
+    "drop/055",
+    "drop/056",
+    "drop/057",
+    "drop/058",
+    "drop/059",
+    "drop/060",
+    "drop/061",
+    "drop/062",
+    "drop/063",
+    "drop/064",
+    "drop/065",
+    "drop/066",
+    "drop/067",
+    "drop/068",
+    "drop/069",
+    "drop/070",
+    "drop/071",
+    "drop/072",
+    "drop/073",
+    "drop/074",
+    "drop/075",
+    "drop/076",
+    "drop/077",
+    "drop/078",
+    "drop/079",
+    "drop/080",
+    "drop/081",
+    "drop/082",
+    "drop/083",
+    "drop/084",
+    "drop/085",
+    "drop/086",
+    "drop/087",
+    "drop/088",
+    "drop/089",
+    "drop/090",
+    "drop/091",
+    "drop/092",
+    "drop/093",
+    "drop/094",
+    "drop/095",
+    "drop/096",
+    "drop/097",
+    "drop/098",
+    "drop/099",
+    "drop/100",
+    "drop/101",
+    "drop/102",
+    "drop/103",
+    "drop/104",
+    "drop/105",
+    "drop/106",
+    "drop/107",
+    "drop/108",
+    "drop/109",
+    "drop/110",
+    "drop/111",
+    "drop/112",
+    "drop/113",
+    "drop/114",
+    "drop/115",
+    "drop/116",
+    "drop/117",
+    "drop/118",
+    "drop/119",
+    "drop/120",
+    "drop/121",
+    "drop/122",
+    "drop/123",
+    "drop/124",
+    "drop/125",
+    "drop/126",
+    "drop/127"
+];
 
 const HAND: usize = 0;
 const CRACKS: usize = 1;
@@ -19,6 +150,7 @@ struct Burst {
 pub struct Feedback {
     models: Vec<Model>,
     hand: Mesh,
+    drop_mesh: Mesh,
     burst: Option<Burst>,
     placement_age: u8,
     was_mining: bool,
@@ -105,7 +237,14 @@ impl Feedback {
             Model::new("feedback/debris", debris(IVec3::ZERO, 1, 0))];
         models[CRACKS].visible = false;
         models[DEBRIS].visible = false;
-        Self { models, hand, burst: None, placement_age: SWING_TICKS as u8, was_mining: false, last_strike: 0., settle_age: 9, settle_from: 0. }
+        let mut drop_mesh = Mesh::default();
+        cube(&mut drop_mesh, Vec3::ZERO, Vec3::splat(0.23), [255; 3]);
+        for key in DROP_KEYS {
+            let mut model = Model::new(key, drop_mesh.clone());
+            model.visible = false;
+            models.push(model);
+        }
+        Self { models, hand, drop_mesh, burst: None, placement_age: SWING_TICKS as u8, was_mining: false, last_strike: 0., settle_age: 9, settle_from: 0. }
     }
 
     pub fn models(&self) -> &[Model] { &self.models }
@@ -135,7 +274,7 @@ impl Feedback {
         self.settle_from = 0.;
     }
 
-    pub fn update(&mut self, camera: Camera, mining: Option<Mining>, hidden: bool) -> Result<()> {
+    pub fn update(&mut self, camera: Camera, mining: Option<Mining>, hidden: bool, drops: &[Drop], ticks: u64) -> Result<()> {
         let forward = camera.direction();
         let right = Vec3::new(camera.yaw.cos(), 0., camera.yaw.sin());
         let up = right.cross(forward);
@@ -159,6 +298,28 @@ impl Feedback {
         if let Some(mining) = mining { self.models[CRACKS].update_vertices(cracks(mining.progress(), mining.cell).vertices)?; }
         self.models[DEBRIS].visible = self.burst.is_some() && !hidden;
         if let Some(burst) = &self.burst { self.models[DEBRIS].update_vertices(debris(burst.cell, burst.block, burst.age).vertices)?; }
+        for index in 0..LIMIT {
+            let model = &mut self.models[3 + index];
+            model.visible = index < drops.len();
+            let Some(drop) = drops.get(index) else { continue; };
+            let seconds = ticks as f32 / 60.;
+            let phase = seconds * 0.9 + index as f32 * 0.71;
+            let rotation = Quat::from_rotation_y(phase) * Quat::from_rotation_x(0.08);
+            let center = drop.center() + Vec3::Y * (0.04 + 0.02 * (phase * 2.).sin());
+            let mut vertices = self.drop_mesh.vertices.clone();
+            for vertex in &mut vertices {
+                vertex.color = match drop.item {
+                    1 => if vertex.normal.y > 0.5 { [160, 175, 180] } else { [125, 145, 152] },
+                    2 => if vertex.normal.y > 0.5 { [172, 125, 88] } else { [142, 98, 66] },
+                    3 => if vertex.normal.y > 0.5 { [119, 178, 85] } else { [153, 108, 76] },
+                    4 => if vertex.normal.y.abs() > 0.5 { [218, 173, 116] } else { [146, 95, 55] },
+                    _ => if vertex.normal.y > 0.5 { [88, 155, 91] } else { [59, 120, 70] },
+                };
+                vertex.position = center + rotation * vertex.position;
+                vertex.normal = rotation * vertex.normal;
+            }
+            model.update_vertices(vertices)?;
+        }
         Ok(())
     }
 }

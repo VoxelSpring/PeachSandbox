@@ -33,6 +33,19 @@ fn step(game: &mut Sandbox, clock: &mut Clock, number: u64, actions: &[Action]) 
     );
 }
 
+// Transaction fixtures collect mature items without consuming gameplay time.
+// The walking test below separately exercises real input, delay and proximity.
+fn collect_fixture_drop(game: &mut Sandbox, cell: IVec3) {
+    let center = game.drops.iter().find(|drop| drop.center().distance(cell.as_vec3() + Vec3::splat(0.5)) < 1.).unwrap().center();
+    for drop in &mut game.drops { drop.age = crate::drops::PICKUP_DELAY; }
+    let feet = game.player.feet;
+    game.player.feet = center - Vec3::Y * 0.4;
+    let picked = game.pickup_nearby();
+    assert!(picked.iter().sum::<u16>() > 0);
+    game.player.feet = feet;
+    game.refresh_ui();
+}
+
 #[test]
 fn terrain_is_deterministic_varies_by_seed_and_has_safe_spawn() {
     let first = world::generate(42);
@@ -58,7 +71,6 @@ fn inventory_limits_and_rejected_edits_preserve_all_materials() {
     let cell = game.target(false).unwrap();
     let block = game.world.get(cell);
     game.inventory.counts[block as usize - 1] = CAPACITY;
-    assert!(!game.edit(cell, false));
     assert!(!game.edit(IVec3::new(2, 0, 2), false));
     assert!(!game.edit(IVec3::new(-1, 5, 2), true));
     assert!(!game.edit(game.player.feet.floor().as_ivec3(), true));
@@ -70,6 +82,10 @@ fn inventory_limits_and_rejected_edits_preserve_all_materials() {
     let mut inventory = Inventory::default();
     assert!(!inventory.add(0) && !inventory.add(6));
     assert!(inventory.valid());
+    assert!(game.edit(cell, false), "a full inventory must leave a world drop");
+    assert_eq!(game.inventory.counts[block as usize - 1], CAPACITY);
+    assert_eq!(game.drops.len(), 1);
+    assert_eq!(game.drops[0].item, crate::block::item(block));
 }
 
 #[test]
@@ -85,6 +101,9 @@ fn real_input_mines_and_replaces_one_block_with_conserved_inventory() {
     assert_eq!(game.inventory.counts[block as usize - 1], before);
     for n in 1..duration { step(&mut game, &mut clock, n, &[]); }
     assert_eq!(game.world.get(cell), 0);
+    assert_eq!(game.inventory.counts[block as usize - 1], before);
+    assert_eq!(game.drops.len(), 1);
+    collect_fixture_drop(&mut game, cell);
     assert_eq!(game.inventory.counts[block as usize - 1], before + 1);
     game.inventory.selected = block as usize - 1;
     step(
@@ -258,6 +277,7 @@ fn wood_uses_all_six_surface_normals_and_mines_to_one_inventory_slot() {
         assert!(game.edit_on_face(cell, true, normal));
         assert_eq!(game.world.get(cell), id);
         assert!(game.edit(cell, false));
+        collect_fixture_drop(&mut game, cell);
     }
     assert_eq!(game.inventory.counts[3], count);
     assert_eq!((game.mined, game.placed), (6, 6));
@@ -278,6 +298,7 @@ fn wood_uses_all_six_surface_normals_and_mines_to_one_inventory_slot() {
             Some((Vec3::new(8., 4., 8.), Vec3::new(9., 5., 9.)))
         );
         assert!(game.edit(IVec3::new(40, 20, 40), false));
+        collect_fixture_drop(&mut game, IVec3::new(40, 20, 40));
     }
     assert_eq!(game.inventory.counts[3], count);
     assert!(!game.edit_on_face(IVec3::new(40, 20, 40), true, IVec3::ZERO));
@@ -285,7 +306,7 @@ fn wood_uses_all_six_surface_normals_and_mines_to_one_inventory_slot() {
 }
 
 #[test]
-fn orientation_survives_save_reload_and_full_inventory_rejects_rotated_wood() {
+fn orientation_survives_save_reload_and_full_inventory_keeps_rotated_wood_drop() {
     use crate::block::{PlacementMode, WOOD_X, WOOD_Z};
     let root = root("wood");
     let mut game = Sandbox::open(root.clone(), 42).unwrap();
@@ -300,8 +321,10 @@ fn orientation_survives_save_reload_and_full_inventory_rejects_rotated_wood() {
     assert_eq!(game.world.get(IVec3::new(42, 20, 40)), WOOD_Z);
     assert_eq!(game.placement_mode, PlacementMode::AlongZ);
     game.inventory.counts[3] = CAPACITY;
-    assert!(!game.edit(IVec3::new(40, 20, 40), false));
-    assert_eq!(game.world.get(IVec3::new(40, 20, 40)), WOOD_X);
+    assert!(game.edit(IVec3::new(40, 20, 40), false));
+    assert_eq!(game.world.get(IVec3::new(40, 20, 40)), 0);
+    assert_eq!(game.inventory.counts[3], CAPACITY);
+    assert_eq!(game.drops[0].item, 4);
     drop(game);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -315,6 +338,7 @@ fn first_version_save_without_orientation_loads_without_world_or_inventory_loss(
     metadata["schema"] = "peach.sandbox/1".into();
     metadata.as_object_mut().unwrap().remove("placement_mode");
     metadata.as_object_mut().unwrap().remove("quarter_turns");
+    metadata.as_object_mut().unwrap().remove("drops");
     let metadata = serde_json::to_vec(&metadata).unwrap();
     let mut data = b"PCHSBX01".to_vec();
     data.extend_from_slice(&(metadata.len() as u32).to_le_bytes());
@@ -325,8 +349,8 @@ fn first_version_save_without_orientation_loads_without_world_or_inventory_loss(
     assert_eq!(loaded.world.to_bytes(), game.world.to_bytes());
     assert_eq!(loaded.inventory, game.inventory);
     assert_eq!(loaded.placement_mode, PlacementMode::Auto);
-    assert_eq!(SaveStore::new(&root).load("world").unwrap().version, 3);
-    assert_eq!(loaded.snapshot().schema, "peach.sandbox/3");
+    assert_eq!(SaveStore::new(&root).load("world").unwrap().version, 4);
+    assert_eq!(loaded.snapshot().schema, "peach.sandbox/4");
     drop(loaded);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -350,7 +374,7 @@ fn continuous_mining_restarts_each_block_and_bag_requires_releasing_the_mouse() 
     step(&mut game, &mut clock, 128, &[]);
     assert!(game.mining().is_none());
     assert!(game.dynamic().is_empty());
-    assert!(game.models().iter().all(|model| !model.visible));
+    assert!(game.models().iter().filter(|model| matches!(model.key, "feedback/hand" | "feedback/cracks" | "feedback/debris")).all(|model| !model.visible));
     game.ui_event(UiEvent::Click("bag"));
     step(&mut game, &mut clock, 129, &[]);
     for n in 130..160 { step(&mut game, &mut clock, n, &[]); }
@@ -411,6 +435,8 @@ fn every_material_orientation_conserves_inventory_and_has_cube_collision() {
                         .any(|c| c.overlaps(cell.as_vec3()))
                 );
                 assert!(game.edit(cell, false));
+                assert_eq!(game.inventory.counts[material as usize - 1], 0);
+                collect_fixture_drop(&mut game, cell);
                 assert_eq!(game.inventory.counts[material as usize - 1], 1);
             }
         }
@@ -452,8 +478,10 @@ fn generic_orientation_and_rotation_controls_survive_a_checkpoint() {
         Some((Vec3::new(8., 4., 8.), Vec3::new(9., 5., 9.)))
     );
     loaded.inventory.counts[2] = CAPACITY;
-    assert!(!loaded.edit(cell, false));
-    assert_eq!(loaded.world.get(cell), id);
+    assert!(loaded.edit(cell, false));
+    assert_eq!(loaded.world.get(cell), 0);
+    assert_eq!(loaded.inventory.counts[2], CAPACITY);
+    assert_eq!(loaded.drops[0].item, 3);
     drop(loaded);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -470,6 +498,7 @@ fn version_two_wood_states_migrate_and_invalid_orientation_ids_are_rejected() {
     metadata["schema"] = "peach.sandbox/2".into();
     metadata.as_object_mut().unwrap().remove("placement_mode");
     metadata.as_object_mut().unwrap().remove("quarter_turns");
+    metadata.as_object_mut().unwrap().remove("drops");
     metadata["wood_mode"] = "along_z".into();
     let metadata = serde_json::to_vec(&metadata).unwrap();
     let mut data = b"PCHSBX01".to_vec();
@@ -495,7 +524,7 @@ fn version_two_wood_states_migrate_and_invalid_orientation_ids_are_rejected() {
 }
 
 #[test]
-fn each_material_requires_its_full_hold_duration_and_only_then_grants_inventory() {
+fn each_material_requires_full_hold_duration_before_spawning_a_drop() {
     for (material, ticks) in [(1, 108), (2, 36), (3, 42), (4, 72), (5, 24)] {
         let mut game = Sandbox::new(42).unwrap();
         let cell = IVec3::new(32, 7, 30);
@@ -516,7 +545,10 @@ fn each_material_requires_its_full_hold_duration_and_only_then_grants_inventory(
         assert_eq!(game.mining().unwrap().elapsed as u64, ticks - 1);
         step(&mut game, &mut clock, ticks - 1, &[]);
         assert_eq!(game.world.get(cell), 0);
-        assert_eq!(game.inventory.counts[material - 1], 2);
+        assert_eq!(game.inventory.counts[material - 1], 1);
+        assert_eq!(game.drops.len(), 1);
+        assert_eq!(game.drops[0].item, material as u16);
+        assert_eq!(game.drops[0].age, 0);
         assert_eq!(game.mined, 1);
         assert!(game.mining().is_none());
         assert!(game.models().iter().find(|m| m.key == "feedback/debris").unwrap().visible);
@@ -524,7 +556,7 @@ fn each_material_requires_its_full_hold_duration_and_only_then_grants_inventory(
 }
 
 #[test]
-fn release_target_change_and_invalid_inventory_cancel_partial_mining() {
+fn release_and_target_change_cancel_partial_mining_while_full_inventory_can_continue() {
     let mut game = Sandbox::new(42).unwrap();
     let cell = IVec3::new(32, 7, 30);
     game.inventory.selected = 0;
@@ -545,10 +577,9 @@ fn release_target_change_and_invalid_inventory_cancel_partial_mining() {
     assert_eq!(game.mining().unwrap().elapsed, 1);
     game.inventory.counts[0] = CAPACITY;
     step(&mut game, &mut clock, 23, &[]);
-    assert!(game.mining().is_none());
+    assert_eq!(game.mining().unwrap().elapsed, 2);
     assert_eq!(game.world.get(cell), 1);
     assert_eq!(game.world.get(cell + IVec3::X), 1);
-    assert!(game.message.contains("已满"));
     game.inventory.counts[0] -= 1;
     game.camera.yaw = std::f32::consts::PI;
     step(&mut game, &mut clock, 24, &[]);
@@ -579,7 +610,152 @@ fn incomplete_mining_is_not_saved_and_feedback_settles_without_world_changes() {
     let start = crate::mining::duration(block) as u64;
     step(&mut game, &mut clock, start, &[Action::Key(Button::Primary, false)]);
     for n in start + 1..start + 40 { step(&mut game, &mut clock, n, &[]); }
-    assert!(game.models().iter().filter(|m| m.key != "feedback/hand").all(|m| !m.visible));
+    assert!(game.models().iter().filter(|m| matches!(m.key, "feedback/cracks" | "feedback/debris")).all(|m| !m.visible));
     assert_eq!(game.world.to_bytes(), terrain);
     assert_eq!(game.inventory, inventory);
+}
+
+#[test]
+fn a_broken_block_stays_on_the_ground_until_real_forward_input_reaches_it() {
+    let mut game = Sandbox::new(42).unwrap();
+    let cell = IVec3::new(32, 6, 29);
+    assert!(game.edit_on_face(cell, true, IVec3::Y));
+    assert_eq!(game.target(false), Some(cell));
+    let before = game.inventory.counts[3];
+    let mut clock = Clock::default();
+    step(&mut game, &mut clock, 0, &[Action::Key(Button::Primary, true)]);
+    for n in 1..72 { step(&mut game, &mut clock, n, &[]); }
+    assert_eq!(game.world.get(cell), 0);
+    assert_eq!(game.inventory.counts[3], before);
+    assert_eq!(game.drops.len(), 1);
+    assert_eq!(game.drops[0].count, 1);
+    assert_eq!(game.drops[0].age, 0);
+    step(&mut game, &mut clock, 72, &[Action::Key(Button::Primary, false)]);
+    for n in 73..110 { step(&mut game, &mut clock, n, &[]); }
+    assert_eq!(game.inventory.counts[3], before, "distant items must not teleport into inventory");
+    assert_eq!(game.drops.len(), 1);
+    assert!(game.drops[0].age >= crate::drops::PICKUP_DELAY);
+    let start = game.player.feet;
+    step(&mut game, &mut clock, 110, &[Action::Key(Button::Forward, true)]);
+    for n in 111..150 { step(&mut game, &mut clock, n, &[]); }
+    assert!(game.player.feet.z < start.z - 1.5);
+    assert!(game.drops.is_empty());
+    assert_eq!(game.inventory.counts[3], before + 1);
+    for n in 150..170 { step(&mut game, &mut clock, n, &[]); }
+    assert_eq!(game.inventory.counts[3], before + 1, "a picked item must not be counted twice");
+}
+
+#[test]
+fn mature_stacks_pick_only_available_capacity_and_survive_reopening_exactly_once() {
+    use crate::drops::{Drop, PICKUP_DELAY};
+    let root = root("drop-stack");
+    let mut game = Sandbox::open(root.clone(), 42).unwrap();
+    game.inventory.counts[3] = CAPACITY - 2;
+    game.drops.push(Drop { item: 4, count: 3,
+        position: (game.player.feet + Vec3::new(0., 0.30, -0.8)).to_array(),
+        velocity: [0.; 3], age: 0 });
+    for _ in 0..5 { assert_eq!(game.pickup_nearby(), [0; 5]); }
+    assert_eq!(game.drops[0].age, 0, "render or collection calls may not skip pickup delay");
+    game.drops[0].age = PICKUP_DELAY;
+    assert_eq!(game.pickup_nearby()[3], 2);
+    assert_eq!(game.inventory.counts[3], CAPACITY);
+    assert_eq!(game.drops[0].count, 1);
+    game.persist().unwrap();
+    drop(game);
+    let mut loaded = Sandbox::open(root.clone(), 99).unwrap();
+    assert_eq!(loaded.drops.len(), 1);
+    assert_eq!(loaded.drops[0].count, 1);
+    assert_eq!(loaded.pickup_nearby(), [0; 5]);
+    assert_eq!(loaded.drops[0].count, 1);
+    loaded.inventory.counts[3] -= 1;
+    assert_eq!(loaded.pickup_nearby()[3], 1);
+    assert_eq!(loaded.inventory.counts[3], CAPACITY);
+    assert!(loaded.drops.is_empty());
+    loaded.persist().unwrap();
+    drop(loaded);
+    let mut reopened = Sandbox::open(root.clone(), 99).unwrap();
+    assert!(reopened.drops.is_empty());
+    assert_eq!(reopened.pickup_nearby(), [0; 5]);
+    assert_eq!(reopened.inventory.counts[3], CAPACITY);
+    drop(reopened);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn full_ground_budget_refuses_breaking_atomically_and_placement_cannot_bury_items() {
+    use crate::drops::{Drop, LIMIT, PICKUP_DELAY};
+    let mut game = Sandbox::new(42).unwrap();
+    let cell = IVec3::new(40, 20, 40);
+    game.inventory.selected = 0;
+    assert!(game.edit_on_face(cell, true, IVec3::Y));
+    game.drops = vec![Drop { item: 5, count: CAPACITY, position: [20.5, 20.5, 20.5], velocity: [0.; 3], age: PICKUP_DELAY }; LIMIT];
+    let world = game.world.to_bytes();
+    let inventory = game.inventory.clone();
+    let drops = game.drops.clone();
+    let mined = game.mined;
+    assert!(!game.edit(cell, false));
+    assert_eq!(game.world.to_bytes(), world);
+    assert_eq!(game.inventory, inventory);
+    assert_eq!(game.drops, drops);
+    assert_eq!(game.mined, mined);
+    assert!(game.message.contains("地面物品过多"));
+    let empty = cell + IVec3::X * 2;
+    game.drops = vec![Drop { item: 1, count: 1, position: (empty.as_vec3() + Vec3::splat(0.5)).to_array(), velocity: [0.; 3], age: PICKUP_DELAY }];
+    assert!(!game.edit_on_face(empty, true, IVec3::Y));
+    assert_eq!(game.world.get(empty), 0);
+    assert_eq!(game.inventory, inventory);
+    assert_eq!(game.drops[0].count, 1);
+    assert!(game.message.contains("掉落物"));
+    collect_fixture_drop(&mut game, empty);
+    assert!(game.edit_on_face(empty, true, IVec3::Y));
+    assert!(game.drops.is_empty());
+}
+
+#[test]
+fn version_three_snapshots_without_drops_upgrade_without_changing_materials() {
+    let root = root("version-three");
+    let game = Sandbox::new(42).unwrap();
+    let mut metadata = serde_json::to_value(game.snapshot()).unwrap();
+    metadata["schema"] = "peach.sandbox/3".into();
+    metadata.as_object_mut().unwrap().remove("drops");
+    let metadata = serde_json::to_vec(&metadata).unwrap();
+    let mut data = b"PCHSBX01".to_vec();
+    data.extend_from_slice(&(metadata.len() as u32).to_le_bytes());
+    data.extend(metadata);
+    data.extend(game.world.to_bytes());
+    SaveStore::new(&root).save("world", 3, &data).unwrap();
+    let loaded = Sandbox::open(root.clone(), 99).unwrap();
+    assert_eq!(loaded.world.to_bytes(), game.world.to_bytes());
+    assert_eq!(loaded.inventory, game.inventory);
+    assert!(loaded.drops.is_empty());
+    assert_eq!(loaded.snapshot().schema, "peach.sandbox/4");
+    assert_eq!(SaveStore::new(&root).load("world").unwrap().version, 4);
+    drop(loaded);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn actual_hold_can_break_with_full_inventory_but_never_loses_the_drop() {
+    let mut game = Sandbox::new(42).unwrap();
+    let cell = IVec3::new(32, 6, 29);
+    assert!(game.edit_on_face(cell, true, IVec3::Y));
+    game.inventory.counts[3] = CAPACITY;
+    let mut clock = Clock::default();
+    step(&mut game, &mut clock, 0, &[Action::Key(Button::Primary, true)]);
+    for n in 1..72 { step(&mut game, &mut clock, n, &[]); }
+    assert_eq!(game.world.get(cell), 0);
+    assert_eq!(game.inventory.counts[3], CAPACITY);
+    assert_eq!(game.drops.len(), 1);
+    assert_eq!(game.drops[0].item, 4);
+    assert_eq!(game.drops[0].count, 1);
+    step(&mut game, &mut clock, 72, &[Action::Key(Button::Primary, false)]);
+    for n in 73..110 { step(&mut game, &mut clock, n, &[]); }
+    let center = game.drops[0].center();
+    game.player.feet = center - Vec3::Y * 0.4;
+    assert_eq!(game.pickup_nearby(), [0; 5]);
+    assert_eq!(game.drops[0].count, 1);
+    game.inventory.counts[3] -= 1;
+    assert_eq!(game.pickup_nearby()[3], 1);
+    assert!(game.drops.is_empty());
+    assert_eq!(game.inventory.counts[3], CAPACITY);
 }
