@@ -912,6 +912,113 @@ fn version_three_snapshots_without_drops_upgrade_without_changing_materials() {
 }
 
 #[test]
+fn inventory_cards_select_empty_or_full_materials_without_moving_items() {
+    let mut game = Sandbox::new(42).unwrap();
+    game.inventory.counts = [0, CAPACITY, 1, 42, 0];
+    game.refresh_ui();
+    let counts = game.inventory.counts;
+    let terrain = game.world.to_bytes();
+    let mut clock = Clock::default();
+    assert!(!game.pointer_ui());
+    step(
+        &mut game,
+        &mut clock,
+        0,
+        &[Action::Key(Button::Reload, true)],
+    );
+    step(
+        &mut game,
+        &mut clock,
+        1,
+        &[Action::Key(Button::Reload, false)],
+    );
+    assert!(game.bag_open && game.pointer_ui());
+    let ids = [
+        "bag-stone",
+        "bag-soil",
+        "bag-grass",
+        "bag-wood",
+        "bag-leaves",
+    ];
+    for (index, id) in ids.into_iter().enumerate() {
+        let before = game.inventory.selected;
+        assert!(game.widgets().iter().any(|widget| widget.id == id));
+        game.ui_event(UiEvent::Click(id));
+        assert_eq!(game.inventory.selected, before, "UI events apply on ticks");
+        step(&mut game, &mut clock, index as u64 + 2, &[]);
+        assert_eq!(game.inventory.selected, index);
+        assert!(game.bag_open && game.pointer_ui());
+        assert_eq!(game.inventory.counts, counts);
+        assert_eq!(game.world.to_bytes(), terrain);
+        assert!(game.drops.is_empty());
+        let widget_ids: std::collections::BTreeSet<_> =
+            game.widgets().iter().map(|widget| widget.id).collect();
+        assert_eq!(widget_ids.len(), game.widgets().len());
+        assert!(!widget_ids.contains("stone"), "bag replaces the hotbar");
+    }
+    step(
+        &mut game,
+        &mut clock,
+        7,
+        &[Action::Key(Button::SwitchWeapon, true)],
+    );
+    assert_eq!(game.inventory.selected, 0);
+    step(
+        &mut game,
+        &mut clock,
+        8,
+        &[Action::Key(Button::Reload, true)],
+    );
+    assert!(!game.bag_open && !game.pointer_ui());
+    assert!(game.widgets().iter().any(|widget| widget.id == "stone"));
+    assert!(game.widgets().iter().all(|widget| !widget.id.starts_with("bag-")));
+    assert_eq!(game.inventory.counts, counts);
+}
+
+#[test]
+fn inventory_selection_survives_returning_to_the_hotbar_and_disk_reload() {
+    let root = root("inventory-ui");
+    let mut game = Sandbox::open(root.clone(), 42).unwrap();
+    game.inventory.counts = [0, CAPACITY, 1, 42, 0];
+    let counts = game.inventory.counts;
+    let terrain = game.world.to_bytes();
+    let mut clock = Clock::default();
+    step(
+        &mut game,
+        &mut clock,
+        0,
+        &[Action::Key(Button::Reload, true)],
+    );
+    game.ui_event(UiEvent::Click("bag-leaves"));
+    step(
+        &mut game,
+        &mut clock,
+        1,
+        &[Action::Key(Button::Reload, false)],
+    );
+    assert_eq!(game.inventory.selected, 4);
+    assert_eq!(game.inventory.counts[4], 0);
+    step(
+        &mut game,
+        &mut clock,
+        2,
+        &[Action::Key(Button::Reload, true)],
+    );
+    assert!(!game.bag_open && !game.pointer_ui());
+    assert_eq!(game.inventory.counts, counts);
+    game.persist().unwrap();
+    drop(game);
+    let loaded = Sandbox::open(root.clone(), 99).unwrap();
+    assert!(!loaded.bag_open && !loaded.pointer_ui());
+    assert_eq!(loaded.inventory.selected, 4);
+    assert_eq!(loaded.inventory.counts, counts);
+    assert_eq!(loaded.world.to_bytes(), terrain);
+    assert!(loaded.drops.is_empty());
+    drop(loaded);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn actual_hold_can_break_with_full_inventory_but_never_loses_the_drop() {
     let mut game = Sandbox::new(42).unwrap();
     let cell = IVec3::new(32, 6, 29);

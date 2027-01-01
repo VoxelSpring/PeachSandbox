@@ -22,13 +22,88 @@ def chunk(tag, data):
 
 def png(name):
     pixels = rgba(name)
-    width, height = 1280, 720
+    width, height = report(name.removesuffix("-depth")).get("image_size", [1280, 720])
     assert len(pixels) == width * height * 4
     rows = b"".join(bytes(1) + pixels[i:i + width * 4] for i in range(0, len(pixels), width * 4))
     image = bytes.fromhex("89504e470d0a1a0a")
     image += chunk(b"IHDR", pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
     image += chunk(b"IDAT", compress(rows)) + chunk(b"IEND", b"")
     (ROOT / (name + ".png")).write_bytes(image)
+
+
+def inventory_frames():
+    return ("inventory-hotbar-empty", "inventory-hotbar-full", "inventory-bag-mixed",
+            "inventory-bag-selected", "inventory-bag-empty-selected", "inventory-returned",
+            "inventory-selection-reloaded", "inventory-bag-empty", "inventory-bag-full",
+            "inventory-compact-bag", "inventory-compact-hotbar",
+            "inventory-narrow-bag", "inventory-narrow-hotbar")
+
+
+def check_inventory():
+    slots = ("stone", "soil", "grass", "wood", "leaves")
+    labels = ("青石", "泥土", "草块", "木材", "树叶")
+    for name in inventory_frames():
+        frame = report(name)
+        bag = frame["bag_open"]
+        assert frame["pointer_ui"] == bag, (name, "bag cursor ownership")
+        controls = frame["layout"]["controls"]
+        by_id = {c["id"]: c for c in controls}
+        assert len(by_id) == len(controls), (name, "duplicate painted control ID")
+        assert len(frame["widget_ids"]) == len(set(frame["widget_ids"])), (name, "duplicate source widget ID")
+        cards = [by_id["ui/" + ("bag-" if bag else "") + slot] for slot in slots]
+        assert sum(c["selected"] for c in controls) == 1, (name, "ambiguous selection")
+        assert len([c for c in controls if c["icon"] == "cube"]) == 5, (name, "missing material icons")
+        assert len({c["focus_index"] for c in cards}) == 5
+        logical_width, logical_height = frame["layout"]["logical"]
+        for i, card in enumerate(cards):
+            assert card["interactive"] and card["focus_index"] is not None, (name, slots[i], "unreachable material")
+            assert card["icon"] == "cube" and labels[i] in card["label"]
+            assert str(frame["inventory"]["counts"][i]) in card["detail"], (name, slots[i], "quantity missing")
+            assert card["selected"] == (frame["inventory"]["selected"] == i)
+            assert card["muted"] == (frame["inventory"]["counts"][i] == 0)
+        for control in controls:
+            left, top, width, height = control["bounds"]
+            assert left >= 0 and top >= 0 and left + width <= logical_width + 0.01 and top + height <= logical_height + 0.01, (name, control["id"], "clipped control")
+        widgets = [control for control in controls if control["id"].startswith("ui/")]
+        for i, control in enumerate(widgets):
+            x, y, w, h = control["bounds"]
+            for other in widgets[:i]:
+                ox, oy, ow, oh = other["bounds"]
+                overlap = min(x + w, ox + ow) - max(x, ox) > 0.01 and min(y + h, oy + oh) - max(y, oy) > 0.01
+                assert not overlap, (name, control["id"], other["id"], "visible widgets overlap")
+        if bag:
+            assert {"ui/inventory", "ui/inventory-detail", "ui/inventory-help"} <= set(by_id)
+            assert not any("ui/" + slot in by_id for slot in slots), (name, "duplicate hotbar while bag is open")
+            assert "reticle" not in by_id, (name, "bag retained the world crosshair")
+        else:
+            assert not any("ui/bag-" + slot in by_id for slot in slots)
+    mixed, selected, empty = [report(name) for name in ("inventory-bag-mixed", "inventory-bag-selected", "inventory-bag-empty-selected")]
+    assert mixed["inventory"]["counts"] == selected["inventory"]["counts"] == empty["inventory"]["counts"]
+    assert [f["inventory"]["selected"] for f in (mixed, selected, empty)] == [3, 2, 4]
+    assert empty["inventory"]["counts"][4] == 0, "empty material became unselectable"
+    assert rgba("inventory-bag-selected") != rgba("inventory-bag-empty-selected"), "selection did not repaint"
+    assert report("inventory-hotbar-empty")["inventory"]["counts"] == [0] * 5
+    assert report("inventory-bag-empty")["inventory"]["counts"] == [0] * 5
+    assert report("inventory-hotbar-full")["inventory"]["counts"] == [999] * 5
+    assert report("inventory-bag-full")["inventory"]["counts"] == [999] * 5
+    assert report("inventory-returned")["inventory"] == report("inventory-selection-reloaded")["inventory"] == empty["inventory"]
+    for name in ("inventory-compact-bag", "inventory-compact-hotbar"):
+        assert report(name)["image_size"] == [960, 540]
+    for name in ("inventory-narrow-bag", "inventory-narrow-hotbar"):
+        assert report(name)["image_size"] == [800, 600]
+    def hotbar_pixels(name):
+        frame = report(name)
+        controls = {c["id"]: c for c in frame["layout"]["controls"]}
+        bounds = [controls["ui/" + slot]["bounds"] for slot in slots]
+        scale = frame["image_size"][0] / frame["layout"]["logical"][0]
+        x0 = round(min(b[0] for b in bounds) * scale)
+        x1 = round(max(b[0] + b[2] for b in bounds) * scale)
+        y0 = round(min(b[1] for b in bounds) * scale)
+        y1 = round(max(b[1] + b[3] for b in bounds) * scale)
+        pixels = rgba(name)
+        width = frame["image_size"][0]
+        return b"".join(pixels[(y * width + x0) * 4:(y * width + x1) * 4] for y in range(y0, y1))
+    assert hotbar_pixels("inventory-returned") == hotbar_pixels("inventory-selection-reloaded"), "reload changed the selected hotbar"
 
 
 def main():
@@ -39,6 +114,7 @@ def main():
         names = ("spawn", "mined", "picked-up", "replaced", "inventory", "restored", "reloaded", "wood-y", "wood-x", "wood-z", "wood-reloaded") + tuple(f"grass-{i}" for i in range(24)) + ("grass-reloaded",)
         names += ("mining-idle", "mining-start", "mining-mid", "mining-late", "mining-broken", "mining-held", "mining-debris", "mining-settled", "mining-cancelled", "placement-push", "drop-rotated", "drop-reloaded", "drop-picked", "drop-picked-repeat", "drop-full", "drop-full-picked")
         names += tuple(f"motion-{i:03}" for i in range(24))
+        names += inventory_frames()
         for name in names:
             frame = report(name)
             assert frame["commit"] == result["commit"]
@@ -47,6 +123,7 @@ def main():
             assert all(c["bounds"][2] >= 48 and c["bounds"][3] >= 48
                        for c in ui["controls"] if c["interactive"])
             assert frame["static_uploads"] == 1
+        check_inventory()
         assert rgba("spawn-depth") != rgba("mined-depth"), "mining did not change geometry"
         assert rgba("spawn-depth") == rgba("replaced-depth"), "replacing did not restore geometry"
         assert rgba("restored-depth") == rgba("reloaded-depth"), "save reload changed geometry"
@@ -64,7 +141,11 @@ def main():
         assert depth == rgba("wood-x-depth") == rgba("wood-z-depth") == rgba("wood-reloaded-depth")
         def crop(name):
             pixels = rgba(name)
-            return b"".join(pixels[(y * 1280 + 500) * 4:(y * 1280 + 860) * 4] for y in range(350, 570))
+            # The enlarged hotbar now enters the old world-only comparison area.
+            # Stop at its actual upper edge so inventory text cannot mask a world mismatch.
+            slots = {"ui/stone", "ui/soil", "ui/grass", "ui/wood", "ui/leaves"}
+            cutoff = min([570] + [int(c["bounds"][1] * 2) for c in report(name)["layout"]["controls"] if c["id"] in slots])
+            return b"".join(pixels[(y * 1280 + 500) * 4:(y * 1280 + 860) * 4] for y in range(350, cutoff))
         assert crop("wood-y") != crop("wood-x") != crop("wood-z")
         assert crop("wood-y") != crop("wood-z")
         assert crop("wood-z") == crop("wood-reloaded"), "wood orientation lost on reload"
@@ -113,6 +194,9 @@ def main():
         result.update(progressive_mining=True, early_inventory_unchanged=True, cracks_animate=True,
                       bounded_debris=True, cancellation_restores_world_pixels=True,
                       material_mining_seconds={"stone":1.8,"soil":0.6,"grass":0.7,"wood":1.2,"leaves":0.4})
+        result.update(inventory_icons=5, inventory_selection_visible=True, empty_material_selectable=True,
+                      inventory_counts_preserved=True, inventory_selection_survives_reload=True,
+                      inventory_resolutions=[[1280,720],[960,540],[800,600]], inventory_frames=len(inventory_frames()))
         result.update(status="passed", frames=len(names), grass_orientations=24, generic_orientation_preserved=True, mining_changes_depth=True, building_restores_depth=True,
                       inventory_conserved=True, reload_matches_world_pixels=True, wood_axes=3,
                       wood_orientation_preserved=True, texture_rotation_keeps_geometry=True)

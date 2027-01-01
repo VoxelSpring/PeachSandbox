@@ -3,6 +3,7 @@ use crate::{
     drops::{self, Drop as ItemDrop},
     feedback::Feedback,
     inventory::{Inventory, KINDS, NAMES},
+    inventory_ui,
     mining::Mining,
     save::{self, Snapshot},
     world,
@@ -16,8 +17,6 @@ use peach_core::{Button, Camera, Ray, Tick, character::Character};
 use peach_save::SaveStore;
 use peach_voxel::{VoxelHit, VoxelWorld};
 use std::{collections::BTreeMap, path::PathBuf};
-
-const SLOT_IDS: [&str; KINDS] = ["stone", "soil", "grass", "wood", "leaves"];
 
 pub struct Sandbox {
     pub world: VoxelWorld,
@@ -61,6 +60,8 @@ struct UiState {
     turns: u8,
     target: Option<(IVec3, u16, IVec3)>,
     mining_percent: Option<u16>,
+    mined: u64,
+    placed: u64,
 }
 
 impl Sandbox {
@@ -429,6 +430,8 @@ impl Sandbox {
                 && state.turns == self.quarter_turns
                 && state.target == target
                 && state.mining_percent == mining_percent
+                && state.mined == self.mined
+                && state.placed == self.placed
         }) {
             return;
         }
@@ -441,24 +444,37 @@ impl Sandbox {
             turns: self.quarter_turns,
             target,
             mining_percent,
+            mined: self.mined,
+            placed: self.placed,
         });
         self.widgets = vec![
-            Widget::label("status", self.message.clone()).place([0., 0.], [16., 68.], [300., 48.]),
             Widget::button(
                 "bag",
                 if self.bag_open {
-                    "关闭背包"
+                    "返回世界"
                 } else {
                     "背包"
                 },
             )
             .shortcut("R")
-            .place([1., 0.], [-104., 68.], [80., 48.]),
+            .place(
+                [1., 0.],
+                if self.bag_open { [-80., 15.] } else { [-104., 68.] },
+                [96., 48.],
+            ),
             Widget::button("save", if self.dirty { "保存*" } else { "已保存" })
                 .shortcut("F")
-                .place([1., 0.], [-16., 68.], [80., 48.]),
+                .place(
+                    if self.bag_open { [0.5, 0.] } else { [1., 0.] },
+                    if self.bag_open { [184., 292.] } else { [-16., 68.] },
+                    [80., 48.],
+                ),
         ];
         if !self.bag_open {
+            self.widgets.push(
+                Widget::label("status", self.message.clone())
+                    .place([0., 0.], [16., 68.], [248., 48.]),
+            );
             let hint = target.map_or_else(
                 || "对准 6 米内的方块进行拆建".to_owned(),
                 |(_, id, normal)| {
@@ -504,30 +520,15 @@ impl Sandbox {
             self.widgets.push(
                 Widget::label("mining", format!("挖掘 {percent}%  {bar}")).place(
                     [0.5, 0.5],
-                    [0., 76.],
+                    [0., 64.],
                     [188., 32.],
                 ),
             );
         }
-        for (i, id) in SLOT_IDS.iter().enumerate() {
-            let text = format!(
-                "{}{}\n{}",
-                if self.inventory.selected == i {
-                    "· "
-                } else {
-                    ""
-                },
-                NAMES[i],
-                self.inventory.counts[i]
-            );
-            self.widgets.push(Widget::button(id, text).place(
-                [0.5, 1.],
-                [(i as f32 - 2.) * 76., -16.],
-                [68., 48.],
-            ));
-        }
         if self.bag_open {
-            self.widgets.push(Widget::label("inventory", format!("背包 · 每种材料最多 999\n青石 {}   泥土 {}   草块 {}\n木材 {}   树叶 {}\n采集 {} 次 · 建造 {} 次 · R 返回", self.inventory.counts[0], self.inventory.counts[1], self.inventory.counts[2], self.inventory.counts[3], self.inventory.counts[4], self.mined, self.placed)).place([0.5, 0.5], [0., 0.], [392., 112.]));
+            inventory_ui::backpack(&mut self.widgets, &self.inventory, self.mined, self.placed);
+        } else {
+            inventory_ui::hotbar(&mut self.widgets, &self.inventory);
         }
     }
 
@@ -631,7 +632,11 @@ impl Game for Sandbox {
     }
     fn overlay(&self) -> Overlay {
         Overlay {
-            objective: "桃野 · 采集与建造",
+            objective: if self.bag_open {
+                "桃野 · 背包"
+            } else {
+                "桃野 · 采集与建造"
+            },
             touch_objective: Some("桃野 · 单机沙盒"),
             action_labels: &[
                 (Button::Primary, "采集"),
@@ -646,6 +651,9 @@ impl Game for Sandbox {
         if let UiEvent::Click(id) = event {
             self.pending.push(id);
         }
+    }
+    fn pointer_ui(&self) -> bool {
+        self.bag_open
     }
     fn tick(&mut self, step: Tick<'_>) {
         self.ticks = self.ticks.saturating_add(1);
@@ -678,7 +686,7 @@ impl Game for Sandbox {
             if id == "save" {
                 save = true;
             }
-            if let Some(index) = SLOT_IDS.iter().position(|slot| *slot == id) {
+            if let Some(index) = inventory_ui::selection(id) {
                 self.inventory.selected = index;
                 self.dirty = true;
             }

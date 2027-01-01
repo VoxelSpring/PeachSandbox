@@ -1,22 +1,35 @@
 //! Actual DX12 readback of gameplay, drop pickup and model-only animation.
 use crate::{block::PlacementMode, game::Sandbox, inventory::CAPACITY, revision, save, world};
 use glam::{IVec3, Vec3};
-use peach_client::{Game, Hud, Offscreen, Result};
+use peach_client::{Game, Hud, Offscreen, Result, ui::UiEvent};
 use peach_core::{Action, Button, Clock, character::Character};
 use serde_json::{Value, json};
 use std::{fs, path::Path, time::Duration};
 
 fn take(dir: &Path, name: &str, game: &Sandbox, gpu: &mut Offscreen) -> Result<Value> {
+    take_sized(dir, name, game, gpu, [1280, 720])
+}
+
+fn take_sized(
+    dir: &Path,
+    name: &str,
+    game: &Sandbox,
+    gpu: &mut Offscreen,
+    size: [u32; 2],
+) -> Result<Value> {
     let mut hud = Hud::default();
     hud.first_person = true;
+    hud.pointer_ui = game.pointer_ui();
     hud.overlay = game.overlay();
     let pixels = gpu.frame(game, game.camera(), &hud)?;
     fs::write(dir.join(format!("{name}.rgba")), pixels)?;
     fs::write(dir.join(format!("{name}-depth.rgba")), gpu.depth_rgba()?)?;
     let layout: Value =
-        serde_json::from_str(&hud.layout_with_widgets_json(1280, 720, game.widgets()))?;
+        serde_json::from_str(&hud.layout_with_widgets_json(size[0], size[1], game.widgets()))?;
     let stats = gpu.stats();
     let info = json!({"name":name,"commit":revision(),"layout":layout,"inventory":game.inventory,
+        "image_size":size,"bag_open":game.bag_open,"pointer_ui":game.pointer_ui(),
+        "widget_ids":game.widgets().iter().map(|widget| widget.id).collect::<Vec<_>>(),
         "part_uploads":stats.part_uploads,"part_buffer_allocations":stats.part_buffer_allocations,
         "part_buffer_reuses":stats.part_buffer_reuses,"part_draws":stats.part_draws,
         "part_culled":stats.part_culled,"static_uploads":stats.static_uploads,"dynamic_uploads":stats.dynamic_uploads,
@@ -160,15 +173,117 @@ pub fn capture(dir: &Path) -> Result<()> {
     let mut rebuilt = Offscreen::new(&loaded, 1280, 720)?;
     frames.push(take(dir, "grass-reloaded", &loaded, &mut rebuilt)?);
     frames.extend(mining_capture(dir)?);
+    frames.extend(inventory_capture(dir)?);
     fs::write(
         dir.join("capture.json"),
         serde_json::to_vec_pretty(&json!({
             "commit":revision(),"adapter":gpu.adapter_name(),"frames":frames.len(),
             "mode":"offscreen-synchronous-readback","display_fps_measured":false,
-            "motion_sequence":{"prefix":"motion-","frames":24,"interval_ticks":3,"simulation_hz":60}
+            "motion_sequence":{"prefix":"motion-","frames":24,"interval_ticks":3,"simulation_hz":60},
+            "inventory_sequence":{"frames":13,"resolutions":[[1280,720],[960,540],[800,600]]}
         }))?,
     )?;
     Ok(())
+}
+
+fn inventory_capture(dir: &Path) -> Result<Vec<Value>> {
+    let mut game = Sandbox::new(world::DEFAULT_SEED)?;
+    let mut sim = Simulation::default();
+    sim.wait(&mut game, 120);
+    let terrain = game.world.to_bytes();
+    let mut gpu = Offscreen::new(&game, 1280, 720)?;
+    game.inventory.counts = [0; 5];
+    game.inventory.selected = 3;
+    game.refresh_ui();
+    let mut frames = vec![take(dir, "inventory-hotbar-empty", &game, &mut gpu)?];
+    game.inventory.counts = [CAPACITY; 5];
+    game.inventory.selected = 4;
+    game.refresh_ui();
+    frames.push(take(dir, "inventory-hotbar-full", &game, &mut gpu)?);
+
+    let counts = [0, CAPACITY, 1, 42, 0];
+    game.inventory.counts = counts;
+    game.inventory.selected = 3;
+    sim.step(&mut game, &[Action::Key(Button::Reload, true)]);
+    sim.step(&mut game, &[Action::Key(Button::Reload, false)]);
+    assert!(game.bag_open);
+    frames.push(take(dir, "inventory-bag-mixed", &game, &mut gpu)?);
+    game.ui_event(UiEvent::Click("bag-grass"));
+    assert_eq!(game.inventory.selected, 3);
+    sim.step(&mut game, &[]);
+    assert_eq!(game.inventory.selected, 2);
+    assert_eq!(game.inventory.counts, counts);
+    frames.push(take(dir, "inventory-bag-selected", &game, &mut gpu)?);
+    game.ui_event(UiEvent::Click("bag-leaves"));
+    sim.step(&mut game, &[]);
+    assert_eq!(game.inventory.selected, 4);
+    assert_eq!(game.inventory.counts, counts);
+    frames.push(take(
+        dir,
+        "inventory-bag-empty-selected",
+        &game,
+        &mut gpu,
+    )?);
+    sim.step(&mut game, &[Action::Key(Button::Reload, true)]);
+    sim.step(&mut game, &[Action::Key(Button::Reload, false)]);
+    assert!(!game.bag_open);
+    frames.push(take(dir, "inventory-returned", &game, &mut gpu)?);
+    let checkpoint = save::encode(&game.snapshot(), &game.world)?;
+    let (snapshot, world) = save::decode(&checkpoint)?;
+    let loaded = Sandbox::from_snapshot(snapshot, world)?;
+    assert_eq!(loaded.inventory, game.inventory);
+    let mut rebuilt = Offscreen::new(&loaded, 1280, 720)?;
+    frames.push(take(
+        dir,
+        "inventory-selection-reloaded",
+        &loaded,
+        &mut rebuilt,
+    )?);
+
+    game.inventory.counts = [0; 5];
+    sim.step(&mut game, &[Action::Key(Button::Reload, true)]);
+    assert!(game.bag_open);
+    frames.push(take(dir, "inventory-bag-empty", &game, &mut gpu)?);
+    game.inventory.counts = [CAPACITY; 5];
+    game.refresh_ui();
+    frames.push(take(dir, "inventory-bag-full", &game, &mut gpu)?);
+    let mut compact = Offscreen::new(&game, 960, 540)?;
+    frames.push(take_sized(
+        dir,
+        "inventory-compact-bag",
+        &game,
+        &mut compact,
+        [960, 540],
+    )?);
+    let mut narrow = Offscreen::new(&game, 800, 600)?;
+    frames.push(take_sized(
+        dir,
+        "inventory-narrow-bag",
+        &game,
+        &mut narrow,
+        [800, 600],
+    )?);
+    sim.step(&mut game, &[Action::Key(Button::Reload, false)]);
+    sim.step(&mut game, &[Action::Key(Button::Reload, true)]);
+    sim.step(&mut game, &[Action::Key(Button::Reload, false)]);
+    assert!(!game.bag_open);
+    frames.push(take_sized(
+        dir,
+        "inventory-compact-hotbar",
+        &game,
+        &mut compact,
+        [960, 540],
+    )?);
+    frames.push(take_sized(
+        dir,
+        "inventory-narrow-hotbar",
+        &game,
+        &mut narrow,
+        [800, 600],
+    )?);
+    assert_eq!(game.world.to_bytes(), terrain);
+    assert!(game.drops.is_empty());
+    Ok(frames)
 }
 
 fn mining_capture(dir: &Path) -> Result<Vec<Value>> {
