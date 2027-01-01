@@ -106,6 +106,7 @@ fn real_input_mines_and_replaces_one_block_with_conserved_inventory() {
         .find(|p| p.key() == "terrain/0/0/0")
         .unwrap()
         .revision();
+    game.inventory.selected = 0;
     assert!(game.edit(IVec3::new(45, 20, 45), true));
     assert_eq!(
         game.mesh_parts()
